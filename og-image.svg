@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0a0c13"/>
+      <stop offset="50%" stop-color="#121624"/>
+      <stop offset="100%" stop-color="#07080d"/>
+    </linearGradient>
+    <linearGradient id="redG" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff1a24"/>
+      <stop offset="100%" stop-color="#b30006"/>
+    </linearGradient>
+    <radialGradient id="glowR" cx="50%" cy="40%" r="50%">
+      <stop offset="0%" stop-color="#e50914" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#e50914" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#glowR)"/>
+
+  <!-- Border Frame -->
+  <rect x="24" y="24" width="1152" height="582" rx="24" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="2"/>
+
+  <!-- Logo Mark -->
+  <g transform="translate(140, 185)">
+    <rect width="180" height="180" rx="40" fill="url(#redG)"/>
+    <path d="M30 140V60h22l38 46 38-46h22v80h-20V94l-32 38h-16l-32-38v46H30z" fill="#ffffff"/>
+    <path d="M22 36l16-16 24 24-16 16zM66 36l16-16 24 24-16 16zM110 36l16-16 24 24-16 16z" fill="#ffffff" opacity="0.9"/>
+  </g>
+
+  <!-- Brand Title -->
+  <text x="360" y="260" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="76" font-weight="900" fill="#ffffff">
+    موری<tspan fill="#e50914">فلیکس</tspan>
+  </text>
+  <text x="360" y="320" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="28" font-weight="600" fill="#29b6f6">
+    MwriFlix.app • مرجع دانلود و تماشای آنلاین فیلم و سریال
+  </text>
+  <text x="360" y="370" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="22" font-weight="400" fill="#8e95a5">
+    پخش بدون سانسور با دوبله فارسی، زیرنویس چسبیده و کیفیت‌های 1080p و 720p
+  </text>
+
+  <!-- Telegram Badge -->
+  <g transform="translate(360, 410)">
+    <rect width="260" height="52" rx="26" fill="rgba(41,182,246,0.15)" stroke="rgba(41,182,246,0.4)" stroke-width="1.5"/>
+    <circle cx="32" cy="26" r="14" fill="#29b6f6"/>
+    <path d="M26 26l12-5-4 11-3-3z" fill="#ffffff"/>
+    <text x="60" y="33" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="18" font-weight="700" fill="#29b6f6">
+      کانال تلگرام: @Mwriflix
+    </text>
+  </g>
+</svg>

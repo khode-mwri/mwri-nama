@@ -1,0 +1,8 @@
+# Robots.txt for MwriFlix (mwri.app)
+User-agent: *
+Allow: /
+Disallow: /api/
+
+# Sitemaps
+Sitemap: https://mwri.app/sitemap.xml
+

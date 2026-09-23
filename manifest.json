@@ -1,0 +1,26 @@
+{
+  "name": "موری فلیکس | تماشا و دانلود فیلم و سریال",
+  "short_name": "موری فلیکس",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0c13",
+  "theme_color": "#0a0c13",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/logo-sm.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg"
+    },
+    {
+      "src": "/logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
