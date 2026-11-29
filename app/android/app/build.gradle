@@ -28,6 +28,21 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+
+    // Three APKs per build (the release pipeline publishes all three):
+    //   armeabi-v7a -> "v7"       32-bit ARM devices
+    //   arm64-v8a   -> "v8"       64-bit ARM devices (the common case today)
+    //   universal   -> one APK that installs on anything, at the cost of size
+    // All three share the same versionCode, which is fine for sideloading
+    // (Android allows reinstall/upgrade when versionCode is equal or greater).
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'armeabi-v7a', 'arm64-v8a'
+            universalApk true
+        }
+    }
 }
 
 repositories {

@@ -162,8 +162,11 @@ jobs:
           fi
 
           if [ -z "$version" ]; then
-            version="0.0.0"
-            source="fallback"
+            # No tag, no dispatch input, and build.gradle uses a conditional versionName
+            # (so the sed above finds nothing): fall back to a monotonic label instead of
+            # the meaningless 0.0.0 that shipped in the first artifact.
+            version="1.0.${RUN_NUMBER}"
+            source="run number fallback"
           fi
 
           # Keep the artifact name portable: letters, digits, dot, dash, underscore only.
@@ -315,24 +318,45 @@ jobs:
           set -euo pipefail
 
           mkdir -p dist
-          apk_src="$(find "$GRADLE_PROJECT_DIR/app/build/outputs/apk/${BUILD_TYPE}" -type f -name '*.apk' 2>/dev/null | head -n1 || true)"
-          if [ -z "$apk_src" ]; then
-            echo "::error title=No APK produced::Nothing matched ${GRADLE_PROJECT_DIR}/app/build/outputs/apk/${BUILD_TYPE}/*.apk. Check the Gradle step above."
+          out_dir="$GRADLE_PROJECT_DIR/app/build/outputs/apk/${BUILD_TYPE}"
+          mapfile -t apks < <(find "$out_dir" -type f -name '*.apk' 2>/dev/null | sort)
+          if [ "${#apks[@]}" -eq 0 ]; then
+            echo "::error title=No APK produced::Nothing matched ${out_dir}/*.apk. Check the Gradle step above."
             exit 1
           fi
-          echo "Built: $apk_src"
 
-          cp "$apk_src" "dist/${APK_NAME}"
-          ( cd dist && sha256sum "$APK_NAME" | tee SHA256SUMS.txt )
-          sha="$(sha256sum "dist/${APK_NAME}" | cut -d' ' -f1)"
-          size="$(wc -c < "dist/${APK_NAME}")"
+          # build.gradle enables ABI splits, so one Gradle run yields v7 / v8 / universal.
+          # Rename them to stable, user-facing names that do not depend on Gradle internals.
+          primary=""
+          for src in "${apks[@]}"; do
+            base="$(basename "$src")"
+            case "$base" in
+              *arm64-v8a*)    arch="v8" ;;
+              *armeabi-v7a*)  arch="v7" ;;
+              *universal*)    arch="universal" ;;
+              *)              arch="apk" ;;
+            esac
+            dest="MwriFlix-${VERSION_NAME}-${arch}.apk"
+            cp "$src" "dist/$dest"
+            echo "  ${base} -> dist/${dest}"
+            # The universal build is the canonical one for signing checks and version probes.
+            if [ "$arch" = "universal" ]; then primary="$dest"; fi
+          done
+          if [ -z "$primary" ]; then
+            primary="$(cd dist && ls -1 *.apk | head -n1)"
+          fi
+
+          ( cd dist && sha256sum *.apk | tee SHA256SUMS.txt )
+          sha="$(sha256sum "dist/${primary}" | cut -d' ' -f1)"
+          size="$(wc -c < "dist/${primary}")"
+          echo "primary APK: ${primary}"
 
           # Read the versionName/versionCode actually baked into the APK (build.gradle is lead-owned,
           # so the CI label and the packaged version can legitimately diverge — surface it, don't hide it).
           aapt2_bin="$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/nonexistent}}/build-tools" -maxdepth 2 -type f -name aapt2 2>/dev/null | sort -V | tail -n1 || true)"
           badging=""
           if [ -n "$aapt2_bin" ]; then
-            badging="$("$aapt2_bin" dump badging "dist/${APK_NAME}" 2>/dev/null | head -n1 || true)"
+            badging="$("$aapt2_bin" dump badging "dist/${primary}" 2>/dev/null | head -n1 || true)"
           fi
           apk_version_name="$(printf '%s' "$badging" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
           apk_version_code="$(printf '%s' "$badging" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
@@ -354,35 +378,44 @@ jobs:
 
           {
             echo ""
-            echo "### APK"
+            echo "### APKs"
             echo ""
             echo "| field | value |"
             echo "| --- | --- |"
             echo "| build type | \`${BUILD_TYPE}\` |"
-            echo "| APK file | \`${APK_NAME}\` |"
             echo "| requested versionName / versionCode | \`${VERSION_NAME}\` / \`${VERSION_CODE}\` |"
             echo "| package | \`${apk_package:-?}\` |"
             echo "| packaged versionName / versionCode | \`${apk_version_name:-?}\` / \`${apk_version_code:-?}\` |"
-            echo "| size | ${size} bytes |"
-            echo "| **SHA-256** | \`${sha}\` |"
             echo ""
-            echo "Publish this checksum next to the download link. Verify with \`sha256sum ${APK_NAME}\` (Linux/macOS) or \`Get-FileHash ${APK_NAME} -Algorithm SHA256\` (Windows)."
+            echo "| file | size | SHA-256 |"
+            echo "| --- | --- | --- |"
+            ( cd dist && for f in *.apk; do
+                printf '| `%s` | %s bytes | `%s` |\n' "$f" "$(wc -c < "$f")" "$(sha256sum "$f" | cut -d' ' -f1)"
+              done )
+            echo ""
+            echo "Verify a download with \`sha256sum -c SHA256SUMS.txt\` (or \`Get-FileHash -Algorithm SHA256\` on Windows)."
+            echo ""
+            echo "- \`v8\` — 64-bit ARM (arm64-v8a), the right choice for most phones since 2018."
+            echo "- \`v7\` — 32-bit ARM (armeabi-v7a) for older or low-end devices."
+            echo "- \`universal\` — installs anywhere; larger download."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify APK signing (release only)
         if: steps.meta.outputs.signing == 'true'
         run: |
           set -euo pipefail
-          apk="dist/${{ steps.meta.outputs.apk_name }}"
           apksigner_bin="$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/nonexistent}}/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n1 || true)"
           if [ -z "$apksigner_bin" ]; then
             echo "::warning title=apksigner missing::Could not locate apksigner in the SDK; skipping signature verification."
             exit 0
           fi
-          if ! "$apksigner_bin" verify --verbose --print-certs "$apk"; then
-            echo "::error title=Unsigned release APK::The release APK is not signed. AGP signing injection (-Pandroid.injected.signing.*) did not take effect - check the four secrets and that no explicit signingConfig overrides the release build type."
-            exit 1
-          fi
+          # Every published APK must be signed, not just the primary one.
+          for apk in dist/*.apk; do
+            if ! "$apksigner_bin" verify --verbose --print-certs "$apk"; then
+              echo "::error title=Unsigned release APK::${apk} is not signed. AGP signing injection (-Pandroid.injected.signing.*) did not take effect - check the four secrets and that no explicit signingConfig overrides the release build type."
+              exit 1
+            fi
+          done
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -432,27 +465,38 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          apk="$(find dist -maxdepth 1 -type f -name '*.apk' | head -n1 || true)"
-          if [ -z "$apk" ]; then
+          mapfile -t apks < <(find dist -maxdepth 1 -type f -name '*.apk' | sort)
+          if [ "${#apks[@]}" -eq 0 ]; then
             echo "::error title=No APK in artifact::The build artifact did not contain an APK."
             exit 1
           fi
-          sha="$(sha256sum "$apk" | cut -d' ' -f1)"
-          apk_file="$(basename "$apk")"
+          ls -l "${apks[@]}"
 
           {
             echo "### MwriFlix ${TAG}"
             echo ""
-            echo "- APK: \`${apk_file}\`"
-            echo "- SHA-256: \`${sha}\`"
+            echo "| file | architecture | size | SHA-256 |"
+            echo "| --- | --- | --- | --- |"
+            for apk in "${apks[@]}"; do
+              name="$(basename "$apk")"
+              case "$name" in
+                *-v8.apk)        arch="arm64-v8a (64-bit, recommended)"; size_hint="—" ;;
+                *-v7.apk)        arch="armeabi-v7a (32-bit)";           size_hint="—" ;;
+                *-universal.apk) arch="universal (installs anywhere)";  size_hint="—" ;;
+                *)               arch="unknown";                        size_hint="—" ;;
+              esac
+              printf '| `%s` | %s | %s bytes | `%s` |\n' "$name" "$arch" "$(wc -c < "$apk")" "$(sha256sum "$apk" | cut -d' ' -f1)"
+            done
             echo ""
-            echo "Verify the download before sideloading:"
+            echo "Verify before sideloading:"
             echo ""
             echo '```bash'
-            echo "sha256sum ${apk_file}   # expected: ${sha}"
+            echo "sha256sum -c SHA256SUMS.txt"
             echo '```'
             echo ""
-            echo "Requires Android 7.0+ (minSdk 24). Install with \`adb install -r ${apk_file}\` or by opening the file on the device."
+            echo "Requires Android 7.0+ (minSdk 24). Install with \`adb install -r <file>.apk\`, or open the file on the device."
+            echo ""
+            echo "**Which file?** Use \`v8\` unless the phone is old or the install fails, then try \`v7\`; \`universal\` always works but is the largest."
           } > release-notes.md
 
           # Tags containing a dash (v1.2.0-beta.1) are published as prereleases.
@@ -466,11 +510,11 @@ jobs:
 
           if gh release view "$TAG" > /dev/null 2>&1; then
             echo "Release ${TAG} already exists -> updating assets and notes (idempotent re-run)."
-            gh release upload "$TAG" "$apk" dist/SHA256SUMS.txt --clobber
+            gh release upload "$TAG" "${apks[@]}" dist/SHA256SUMS.txt --clobber
             # --draft=false also publishes a draft left behind by an interrupted first attempt.
             gh release edit "$TAG" --draft=false --title "MwriFlix ${TAG}" --notes-file release-notes.md "${prerelease_args[@]}"
           else
-            gh release create "$TAG" "$apk" dist/SHA256SUMS.txt \
+            gh release create "$TAG" "${apks[@]}" dist/SHA256SUMS.txt \
               --verify-tag \
               --title "MwriFlix ${TAG}" \
               --notes-file release-notes.md \
