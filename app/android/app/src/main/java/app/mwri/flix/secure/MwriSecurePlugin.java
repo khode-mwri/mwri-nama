@@ -455,8 +455,10 @@ public class MwriSecurePlugin extends Plugin {
                 return new BioCapability(true, false, deviceSecure ? "NOT_ENROLLED" : "NO_SECURE_LOCKSCREEN");
             case BiometricManager.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED:
                 return new BioCapability(hardware, false, "SECURITY_UPDATE_REQUIRED");
-            case BiometricManager.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL:
-                return new BioCapability(hardware, false, "NO_DEVICE_CREDENTIAL");
+            // BiometricManager.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL is not present in
+            // androidx.biometric 1.1.0 (the version pinned in app/build.gradle), so it falls
+            // through to the default branch below: the caller only consumes the
+            // available/enrolled flags, not the reason string.
             default:
                 return new BioCapability(hardware, false, "UNKNOWN");
         }
