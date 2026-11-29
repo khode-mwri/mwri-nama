@@ -1,0 +1,27 @@
+{
+  "appId": "app.mwri.flix",
+  "appName": "MwriFlix",
+  "webDir": "www",
+  "server": {
+    "hostname": "mwri.app",
+    "androidScheme": "https",
+    "allowNavigation": ["mwri.app", "*.mwri.app"]
+  },
+  "android": {
+    "webContentsDebuggingEnabled": false,
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "launchAutoHide": true,
+      "backgroundColor": "#0b0d12",
+      "androidScaleType": "CENTER_CROP",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#0b0d12"
+    }
+  }
+}

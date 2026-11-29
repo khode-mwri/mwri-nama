@@ -9,3 +9,24 @@ Thumbs.db
 # Local logs
 *.log
 .wrangler/
+
+# --- Node / app tooling ---
+node_modules/
+app/node_modules/
+app/www/
+
+# --- Android build outputs ---
+app/android/.gradle/
+app/android/build/
+app/android/app/build/
+app/android/local.properties
+*.apk
+*.aab
+
+# --- Secrets / signing (never commit) ---
+*.jks
+*.keystore
+*.p12
+.env
+.env.*
+!.env.example

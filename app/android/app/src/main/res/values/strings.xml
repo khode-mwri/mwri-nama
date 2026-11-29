@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MwriFlix</string>
+    <string name="title_activity_main">MwriFlix</string>
+    <string name="package_name">app.mwri.flix</string>
+    <string name="custom_url_scheme">app.mwri.flix</string>
+</resources>

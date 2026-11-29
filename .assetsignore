@@ -2,3 +2,13 @@ _worker.js
 .git*
 README.md
 wrangler.json*
+
+# --- Android app / build artifacts (must never be published as site assets) ---
+app/
+tools/
+node_modules/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.map
