@@ -3,9 +3,9 @@
   "appName": "MwriFlix",
   "webDir": "www",
   "server": {
-    "hostname": "mwri.app",
-    "androidScheme": "https",
-    "allowNavigation": ["mwri.app", "*.mwri.app"]
+    "url": "https://mwri.app",
+    "allowNavigation": ["mwri.app", "*.mwri.app"],
+    "cleartext": false
   },
   "android": {
     "webContentsDebuggingEnabled": false,

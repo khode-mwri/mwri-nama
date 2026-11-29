@@ -69,6 +69,10 @@ dependencies {
     implementation "androidx.security:security-crypto:1.1.0"
     // Biometric unlock.
     implementation "androidx.biometric:biometric:1.1.0"
+    // WebViewCompat.addDocumentStartJavaScript: injects the native bridge before the
+    // remote page's own scripts run. Capacitor depends on webkit transitively, but the
+    // API we call must be resolved explicitly to stay stable across Capacitor bumps.
+    implementation "androidx.webkit:webkit:$androidxWebkitVersion"
 
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

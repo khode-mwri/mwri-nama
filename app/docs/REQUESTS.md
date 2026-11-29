@@ -126,3 +126,98 @@ recreated:
   `openFile` only.
 * Downloads are per-item resumable: a `PAUSED`/interrupted item keeps its
   `.part` file and resumes with an HTTP `Range` request.
+
+## shellfix
+
+Owner: `app-shell` (this one fix was delegated by the lead).
+Scope: `app/capacitor.config.json`, `MainActivity.java`, `app/native-bridge/index.js`.
+
+### Why the app loads the remote origin
+
+The app used to be configured with `server.hostname = "mwri.app"` and a locally
+bundled copy of the site. Capacitor's `WebViewLocalServer` runs in HTML5 mode
+and answers **every** request whose path has no file extension with
+`index.html` (`WebViewLocalServer.java`, "Whether to route all requests to paths
+without extensions back to `index.html`"). The site's own
+`fetch("/api/proxy?...")`, `POST /api/auth/login`, etc. were therefore served
+HTML instead of reaching Cloudflare, which produced:
+
+* home feed stuck on «در حال بارگذاری جدیدترین‌ها...»,
+* empty film/series lists,
+* login error `Unexpected token '<', "<!DOCT…"`.
+
+The app now loads the real origin directly, so `/api/*` requests go to the
+network as normal and stay same-origin (`Origin: https://mwri.app`, which is
+also what the backend's `isAuthorizedClientRequest()` expects).
+
+`app/capacitor.config.json`:
+
+    "server": {
+      "url": "https://mwri.app",
+      "allowNavigation": ["mwri.app", "*.mwri.app"],
+      "cleartext": false
+    }
+
+Because the page is no longer an asset in `assets/public`, the bridge cannot be
+injected by an HTML `<script>` tag in `www/index.html` any more. `MainActivity`
+injects it instead:
+
+* **Primary path** — `WebViewCompat.addDocumentStartJavaScript(webView, js,
+  Collections.singleton("https://mwri.app"))` when
+  `WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)`.
+  Capacitor registers its own runtime the same way in `super.onCreate()`, and
+  AndroidX applies document-start scripts in registration order, so
+  `window.Capacitor` is normally defined before our script runs. `index.js` does
+  not rely on that (see below).
+* **Fallback path** — WebView without `DOCUMENT_START_SCRIPT` support:
+  a `com.getcapacitor.WebViewListener.onPageLoaded()` calls
+  `evaluateJavascript(js, null)`. In this path the site's own scripts have
+  already run; see the `MwriNativeReady` note.
+
+The script itself is still read from `assets/public/native-bridge.js`, so
+`npm run sync:web` must run **before** `npx cap sync android` (the CI chain
+already does `npm run sync`). Injection is wrapped in try/catch and logs under
+the `MwriShell` tag; a missing/empty asset only produces a warning, it never
+crashes the app.
+
+### `window.MwriNativeReady`
+
+`app/native-bridge/index.js` now publishes a tiny promise-like readiness flag
+synchronously, *before* Capacitor is waited for:
+
+    window.MwriNativeReady.then(function (MwriNative) { ... });
+    window.MwriNativeReady.ready;     // true once resolved (either outcome)
+    window.MwriNativeReady.isNative;  // true only in the native shell
+
+The gate runs immediately when `window.Capacitor.isNativePlatform` already
+exists, otherwise polls every 20 ms for up to 4 s (also waking on
+`DOMContentLoaded`, `capacitorready`, `capacitor:ready`); on timeout it falls
+back to `isNative = false` (plain website behaviour). `window.MwriNative` keeps
+exactly its previous shape (`isNative`, `platform`, `version`, `plugin`, `call`,
+`listen`, `toast`, `log`, `warn`) and is only defined once the gate resolved.
+
+Feature-shim owners: on the **fallback** path (WebView < 83 / WebKit < 1.4.0)
+Capacitor itself proxies the HTML document (`WebViewLocalServer#handleProxyRequest`
++ `getJavaScriptInjectedStream`) and injects its own runtime into it, so
+`window.Capacitor` exists — but this bundle arrives from `onPageLoaded()` (which
+fires from `onPageFinished`), i.e. after `DOMContentLoaded`/`load`. Any shim whose
+bootstrap only listens for those events misses its moment there. `player.js`
+already copes (`document.readyState !== 'loading'`), `download.js` installs its
+click handler synchronously and `secure.js` polls. If a shim needs to know the
+exact moment the bridge became available on that path, wait on
+`window.MwriNativeReady` (or the `mwrinativeready` event) instead of bailing
+synchronously. The primary path is unaffected: there the gate resolves
+synchronously, before any shim below `index.js` in the concatenation runs.
+
+### Documentation still to update (not edited here — owned by `app-release`)
+
+`app/docs/NATIVE-CONTRACT.md` §2 still describes the old "hostname trick" and
+says "Do not change this setting"; it should describe `server.url` + document-start
+injection instead. `app/docs/RELEASE.md` is unaffected (same build commands).
+
+### Nice to have — `www/` is only a bridge carrier now
+
+Since the WebView navigates to the remote origin, `www/` no longer needs to
+contain the full site (index.html, css, images). Shipping only
+`native-bridge.js` in `webDir` would cut a few hundred KB from every APK. Not
+done here to keep this fix reviewable; `sync-web.mjs` is unchanged.
