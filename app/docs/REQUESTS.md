@@ -1,82 +1,128 @@
-# Requests for lead-owned files
+# Native change requests
 
-Feature agents may not edit shared files (`app/scripts/**`, `app/android/app/build.gradle`,
-`app/android/app/src/main/AndroidManifest.xml`, `MainActivity.java`, `res/values/**`,
-`app/capacitor.config.json`, the site bundle). Anything they need from those files is listed under
-their own section below. Each section is owned by the agent that created it; the lead applies the
-change and may delete the section afterwards.
+Shared files (`app/android/app/build.gradle`, `AndroidManifest.xml`,
+`app/android/app/src/main/res/values/**`, `MainActivity.java`, `app/scripts/**`)
+are owned by `app-shell` (the lead). Feature agents append their needs here
+instead of editing those files.
 
-## auth
+Convention: one `## <feature>` section per agent; every item says **BLOCKING**
+or **nice to have** and gives the exact lines to paste.
 
-Owner: `app-auth`. Scope: `app/android/app/src/main/java/app/mwri/flix/secure/**`,
-`app/native-bridge/secure.js`.
+## downloader
 
-Status: **nothing blocking.** While implementing `MwriSecure`, these were already in place and
-verified, so no action is needed — recording them so the assumptions are auditable:
+Owner: `app-downloader`
+Scope: `app/android/app/src/main/java/app/mwri/flix/download/**`,
+`app/native-bridge/download.js`, `app/android/app/src/main/res/drawable/ic_download_*`.
 
-| Need | File | State |
-|---|---|---|
-| `androidx.security:security-crypto:1.1.0` | `app/android/app/build.gradle` | present |
-| `androidx.biometric:biometric:1.1.0` | `app/android/app/build.gradle` | present |
-| `registerPlugin(MwriSecurePlugin.class)` before `super.onCreate()` | `MainActivity.java` | present (`app.mwri.flix.secure.MwriSecurePlugin`) |
-| `android.permission.USE_BIOMETRIC` | `AndroidManifest.xml` | present (`USE_FINGERPRINT` is merged in transitively by `androidx.biometric`) |
-| shim concatenation order `index.js → secure.js → player.js → download.js` | `app/scripts/sync-web.mjs` | present (`BRIDGE_ORDER`) |
-| `<script src="native-bridge.js" defer>` injected before `js/api.min.js` | `app/scripts/sync-web.mjs` (`injectBridgeTag`) | present |
+Files shipped by this scope (no shell change needed for them):
 
-### 1. Optional — move the biometric prompt copy into `res/values/strings.xml`
+    app/android/app/src/main/java/app/mwri/flix/download/DownloadItem.java
+    app/android/app/src/main/java/app/mwri/flix/download/DownloadStatusStore.java
+    app/android/app/src/main/java/app/mwri/flix/download/DownloadPaths.java
+    app/android/app/src/main/java/app/mwri/flix/download/DownloadScheduler.java
+    app/android/app/src/main/java/app/mwri/flix/download/DownloadWorker.java
+    app/android/app/src/main/java/app/mwri/flix/download/MwriDownloadPlugin.java
+    app/android/app/src/main/java/app/mwri/flix/download/DownloadStrings.java
+    app/android/app/src/main/res/drawable/ic_download_notification.xml
+    app/android/app/src/main/res/drawable/ic_download_cancel.xml
+    app/native-bridge/download.js
 
-The plugin currently holds three Persian strings as Java constants so it compiles without touching a
-lead-owned file:
+`MainActivity.java` already registers `app.mwri.flix.download.MwriDownloadPlugin`
+— nothing to change there.
 
-```xml
-<string name="mwri_secure_prompt_title">قفل موری‌فلیکس</string>
-<string name="mwri_secure_prompt_subtitle">برای ادامه، هویت خود را با اثر انگشت یا چهره تأیید کنید</string>
-<string name="mwri_secure_prompt_negative">انصراف</string>
-```
+### 1. RESOLVED — WorkManager dependency (`app/android/app/build.gradle`)
 
-If the lead adds these to `res/values/strings.xml`, tell `app-auth` and the three constants in
-`MwriSecurePlugin.java` will be switched to `R.string.*` (single-file change, no shared-file edit).
+Now declared by the shell:
 
-### 2. Optional — persist the token on the web side
+    implementation "androidx.work:work-runtime:2.10.0"
 
-`js/auth.js` currently keeps the session token **only in memory**
-(`authManager.sessionToken`) and relies on the HttpOnly cookie; it never writes
-`localStorage["mwri_d1_session_token"]` (it only reads it once in the constructor and removes it
-after `/api/auth/me`). `app/native-bridge/secure.js` already covers that gap: it mirrors
-`authManager.sessionToken` to the plugin on every `auth:change` event, so no web change is required.
-If `auth.js` is ever changed to persist the token itself, keep this policy intact, which
-`secure.js` implements and relies on:
+Nothing left to do. For the record: the download package was checked against the
+real `work-runtime` jars on this machine (2.8.1 and 2.11.1, via `javap`) — every
+API it uses (`Worker#getForegroundInfo()`, `ForegroundInfo(int, Notification, int)`,
+`setForegroundAsync`, `setProgressAsync`, `WorkManager#createCancelPendingIntent(UUID)`,
+`OneTimeWorkRequest.Builder#setBackoffCriteria/setInputData/setConstraints/addTag`)
+exists with the same signature from 2.8.1 through 2.11.1, so the pinned 2.10.0 is
+compatible. `androidx.core` (`NotificationCompat`, `FileProvider`,
+`ContextCompat`, `ActivityCompat`) also arrives transitively via `appcompat` —
+no extra dependency needed. Neither 2.10.0 nor its transitive artifacts are in the
+local Gradle cache yet, so the first build needs network access.
 
-- `localStorage.removeItem('mwri_d1_session_token')` **with** `cinemahub_active_session` still
-  present = "cookie established", keep the encrypted backup;
-- removing `cinemahub_active_session` (logout, 401) = clear the encrypted backup.
+### 2. BLOCKING — foreground service type for Android 14+ (`AndroidManifest.xml`)
 
-### 3. Needed from whoever owns the app UI (settings/profile screen)
+Progress notifications are posted by WorkManager's own foreground service. The
+WorkManager AAR (verified in `work-runtime-2.11.1.aar`) declares it **without** a
+`foregroundServiceType`:
 
-The native side is complete but nothing in the web UI drives it yet. Two small hooks are requested:
+    <service android:name="androidx.work.impl.foreground.SystemForegroundService" ... />
 
-1. **Settings toggle** — call `window.MwriNative.secure.setBiometricGate(true|false)` and fall back
-   to a Persian explanation when it rejects with `BIOMETRIC_UNAVAILABLE`
-   (the result of `isBiometricAvailable()` carries a `reason`: `NO_HARDWARE`, `NOT_ENROLLED`,
-   `NO_SECURE_LOCKSCREEN`, `HW_UNAVAILABLE`, …). Turning the gate off while the session is locked is
-   rejected with `LOCKED`; call `unlockWithBiometric()` first, then retry.
-2. **Boot unlock** — if `window.MwriNative.secure.getToken()` resolves with
-   `{ locked: true }`, show the unlock screen and call
-   `window.MwriNative.secure.unlockWithBiometric()`. On success the shim re-runs the restore and
-   writes the token back into `localStorage`, then dispatches `auth:change` so the UI re-syncs.
+Because the app targets SDK 36, `setForegroundAsync()` on Android 14+ throws
+unless the merged service declares the type it actually uses. Inside
+`<application>` add:
 
-### 4. Review notes for the lead (no action required)
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
 
-- `getToken` always includes `locked`; `isBiometricAvailable` adds an additive `reason` field. Both
-  are additive to contract §6, which only fixes `{token}` / `{available, enrolled}`.
-- Failure rejections carry a `code`: `TOKEN_INVALID`, `STORAGE_ERROR`, `NO_ACTIVITY`,
-  `BIOMETRIC_UNAVAILABLE`, `PROMPT_IN_PROGRESS`, `CANCELED`, `BIOMETRIC_LOCKOUT`,
-  `BIOMETRIC_ERROR`, `ENABLED_REQUIRED`, `LOCKED`.
-- `AndroidManifest.xml` has `android:allowBackup="true"`, so the encrypted preferences file can be
-  restored without its Keystore key. The plugin detects that (verified read at open time) and resets
-  the store once instead of failing forever; the user is logged out rather than stuck.
-- Verification once CI can build: `cd app && npm run sync && cd android && ./gradlew assembleDebug`,
-  then on a device with a lockscreen: log in → `isBiometricAvailable()` → gate on → kill the app →
-  `getToken()` must return `{token: null, locked: true}` → unlock → token present; then clear the
-  app's WebView data (`adb shell pm clear app.mwri.flix` is too destructive while testing, use
-  Settings → Apps → Storage → Clear storage) and confirm the token is restored on the next start.
+and on the `<manifest ...>` element add the tools namespace:
+
+        xmlns:tools="http://schemas.android.com/tools"
+
+The permissions the worker needs (`INTERNET`, `ACCESS_NETWORK_STATE`,
+`POST_NOTIFICATIONS`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`,
+`WAKE_LOCK`) are already declared — nothing else is required. `POST_NOTIFICATIONS`
+is requested at runtime from `MwriDownloadPlugin` on the first `enqueue`
+(Android 13+).
+
+### 3. BLOCKING for `openFile` — FileProvider root (`res/xml/file_paths.xml`)
+
+`openFile` serves `getExternalFilesDir(Environment.DIRECTORY_MOVIES)/MwriFlix/<safeName>.<ext>`
+through the existing `${applicationId}.fileprovider`. The current XML maps
+`<external-path>` (= external storage root) and `<cache-path>` only; an
+app-specific *external files* directory needs its own root. Add:
+
+        <external-files-path name="mwri_downloads" path="." />
+
+Without it `FileProvider.getUriForFile()` throws
+`IllegalArgumentException: Failed to find configured root` and `openFile` rejects
+with code `PROVIDER_PATH_MISSING`. Downloads still complete and are listed; only
+"open/play" fails. (Storing into the public Movies/Download collection instead
+was rejected: it needs scoped-storage/MediaStore handling and makes
+cancel/delete much more fragile.)
+
+### 4. RESOLVED — `download.js` is already in the bridge bundle
+
+`app/scripts/sync-web.mjs` lists it in `BRIDGE_ORDER`
+(`['index.js', 'secure.js', 'player.js', 'download.js']`) and injects
+`<script src="native-bridge.js" defer>`. Nothing left to do. The shim installs
+nothing and defines no globals unless `window.Capacitor.isNativePlatform()` is
+true, so the website is untouched; it also retries on `DOMContentLoaded`/`load`
+in case the Capacitor bridge is not available when the deferred script runs.
+
+### 5. Nice to have — Persian strings in `res/values/strings.xml`
+
+`DownloadStrings.java` keeps the copy inline (it is compiled and working) so the
+feature does not depend on a strings.xml edit. Move it to resources when
+convenient; channel ids must stay as they are, otherwise notifications get
+recreated:
+
+    <string name="download_channel_progress">دانلودهای در حال انجام</string>
+    <string name="download_channel_done">پایان دانلود</string>
+    <string name="download_notif_progress">دانلود %1$d٪ — %2$s از %3$s</string>
+    <string name="download_notif_preparing">در حال آماده‌سازی دانلود…</string>
+    <string name="download_notif_complete">دانلود کامل شد</string>
+    <string name="download_notif_failed">دانلود ناموفق بود</string>
+    <string name="download_action_stop">توقف</string>
+
+### Contract notes for the shell / release owners
+
+* Progress events are `downloadProgress` with exactly
+  `{ id, state, bytes, total, percent }` — the field set from NATIVE-CONTRACT §5.
+* `list` additionally returns `url, movieId, posterUrl, quality, kind, error,
+  wifiOnly, percent, updatedAt`; extra keys are additive and safe to ignore.
+* A finished item's `path` is an app-private absolute path
+  (`/storage/emulated/0/Android/data/app.mwri.flix/files/Movies/MwriFlix/...`).
+  It is not browsable from a file manager on Android 11+; open downloads through
+  `openFile` only.
+* Downloads are per-item resumable: a `PAUSED`/interrupted item keeps its
+  `.part` file and resumes with an HTTP `Range` request.

@@ -27,6 +27,10 @@ on:
   push:
     tags:
       - 'v*'
+    # Ordinary pushes to main run a compile-only (unsigned) debug build, so a
+    # regression is caught on every merge instead of at release time.
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       version_name:
@@ -165,7 +169,9 @@ jobs:
           # Keep the artifact name portable: letters, digits, dot, dash, underscore only.
           version="$(printf '%s' "$version" | tr -c 'A-Za-z0-9._-' '-')"
 
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          # Debug (compile-only, never signed) for pull requests and ordinary branch
+          # pushes; signed release only for tags and manual dispatch.
+          if [ "$EVENT_NAME" = "pull_request" ] || { [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" != "tag" ]; }; then
             build_type="debug"
             signing="false"
           else
