@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Session Management & Authentication Helpers
  * - HttpOnly, Secure, SameSite=Lax Cookie Management
  * - Token extraction (restricted query-string token strictly to /api/stream)

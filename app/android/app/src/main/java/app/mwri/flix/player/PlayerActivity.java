@@ -1,4 +1,4 @@
-﻿package app.mwri.flix.player;
+package app.mwri.flix.player;
 
 import android.app.PictureInPictureParams;
 import android.content.ActivityNotFoundException;
@@ -72,7 +72,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Fullscreen native video screen (contract Â§4) backed by ExoPlayer / Media3.
+ * Fullscreen native video screen (contract §4) backed by ExoPlayer / Media3.
  *
  * <p>Deliberately a plain {@link AppCompatActivity} with a programmatic UI: the layout is created
  * in code so this feature owns no resource files that other agents could clash with.
@@ -83,7 +83,7 @@ import java.util.Locale;
  *       language can match the web player (#0B0D12 / red accent / gold highlight).</li>
  *   <li>Every result leaves through {@link PlayerBridge} exactly once
  *       ({@link #finishPlayer(String, String, String)}), so JS always gets {@code playerClosed}
- *       and â€” when relevant â€” {@code playerEnded} / {@code playerError}.</li>
+ *       and — when relevant — {@code playerEnded} / {@code playerError}.</li>
  *   <li>Media is fetched with Media3's default data source (plain {@code http://} included,
  *       cleartext is allowed at app level), and the default media source factory auto-detects
  *       HLS (chunkless preparation is on by default for HLS) without extra wiring.</li>
@@ -113,14 +113,14 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     private static final String SUBTITLE_LANGUAGE = "fa";
 
     private static final float[] SPEEDS = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
-    private static final String[] SPEED_LABELS = {"Û°.ÛµÃ—", "Û°.Û·ÛµÃ—", "Û±Ã—", "Û±.Û²ÛµÃ—", "Û±.ÛµÃ—", "Û±.Û·ÛµÃ—", "Û²Ã—"};
+    private static final String[] SPEED_LABELS = {"۰.۵×", "۰.۷۵×", "۱×", "۱.۲۵×", "۱.۵×", "۱.۷۵×", "۲×"};
 
     private static final int[] ASPECT_MODES = {
             AspectRatioFrameLayout.RESIZE_MODE_FIT,
             AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
             AspectRatioFrameLayout.RESIZE_MODE_FILL
     };
-    private static final String[] ASPECT_LABELS = {"ØªÙ†Ø§Ø³Ø¨ (Fit)", "Ù¾Ø± Ú©Ø±Ø¯Ù† (Zoom)", "Ú©Ø´ÛŒØ¯Ù‡ (Stretch)"};
+    private static final String[] ASPECT_LABELS = {"تناسب (Fit)", "پر کردن (Zoom)", "کشیده (Stretch)"};
 
     /** Audio mime types that only play on devices with the matching platform decoder. */
     private static final String[] RISKY_AUDIO_MIME_TYPES = {
@@ -235,7 +235,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         super.onCreate(savedInstanceState);
         configureWindow();
 
-        if (!readIntentOptions()) {
+        if (!readIntentOptions(getIntent())) {
             return;
         }
         if (savedInstanceState != null) {
@@ -249,7 +249,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             setContentView(buildContentView());
         } catch (RuntimeException e) {
             Log.e(TAG, "cannot build player UI", e);
-            failStartup("Ø±Ø§Ø¨Ø· Ù¾Ù„ÛŒØ± Ø³Ø§Ø®ØªÙ‡ Ù†Ø´Ø¯");
+            failStartup("رابط پلیر ساخته نشد");
             return;
         }
 
@@ -372,7 +372,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             @Override
             public void handleOnBackPressed() {
                 if (locked) {
-                    showHint("Ø¨Ø±Ø§ÛŒ Ø®Ø±ÙˆØ¬ØŒ Ø§Ø¨ØªØ¯Ø§ Ù‚ÙÙ„ Ù„Ù…Ø³ Ø±Ø§ Ø¨Ø§Ø² Ú©Ù†ÛŒØ¯");
+                    showHint("برای خروج، ابتدا قفل لمس را باز کنید");
                     if (lockFab != null) {
                         lockFab.setVisibility(View.VISIBLE);
                     }
@@ -414,11 +414,30 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     // Intent payload
     // =============================================================================================
 
-    private boolean readIntentOptions() {
-        Intent intent = getIntent();
+    /**
+     * Reads the JSON payload carried by {@code intent}. Also used by {@link #onNewIntent(Intent)}
+     * (the activity is {@code singleTop}), so every per-request field is reset first.
+     */
+    private boolean readIntentOptions(@Nullable Intent intent) {
+        sources.clear();
+        subtitleConfigs.clear();
+        sideLoadedSubtitleIndex = -1;
+        tracksAnalysed = false;
+        readyEmitted = false;
+        audioUnsupported = false;
+        videoMime = null;
+        audioMime = null;
+        mediaUrl = "";
+        subtitleUrl = null;
+        requestedQuality = "";
+        requestedStartMs = 0L;
+        sourceIndex = 0;
+        title = "";
+        movieId = "";
+
         String raw = intent == null ? null : intent.getStringExtra(PlayerBridge.EXTRA_OPTIONS);
         if (raw == null || raw.trim().isEmpty()) {
-            failStartup("Ú¯Ø²ÛŒÙ†Ù‡â€ŒÙ‡Ø§ÛŒ Ù¾Ø®Ø´ Ø¯Ø±ÛŒØ§ÙØª Ù†Ø´Ø¯");
+            failStartup("گزینه‌های پخش دریافت نشد");
             return false;
         }
 
@@ -461,7 +480,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             }
 
             if (url == null) {
-                failStartup("Ù„ÛŒÙ†Ú© Ù¾Ø®Ø´ Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ø§Ø³Øª");
+                failStartup("لینک پخش نامعتبر است");
                 return false;
             }
             mediaUrl = url;
@@ -476,7 +495,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
             if (subtitleUrl != null) {
                 try {
-                    addSubtitleConfiguration(Uri.parse(subtitleUrl), subtitleMimeFor(subtitleUrl), "ÙØ§Ø±Ø³ÛŒ", false);
+                    addSubtitleConfiguration(Uri.parse(subtitleUrl), subtitleMimeFor(subtitleUrl), "فارسی", false);
                 } catch (RuntimeException e) {
                     Log.w(TAG, "ignoring invalid subtitleUrl: " + subtitleUrl, e);
                     subtitleUrl = null;
@@ -485,7 +504,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             return true;
         } catch (JSONException e) {
             Log.e(TAG, "malformed player options", e);
-            failStartup("Ú¯Ø²ÛŒÙ†Ù‡â€ŒÙ‡Ø§ÛŒ Ù¾Ø®Ø´ Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ø§Ø³Øª");
+            failStartup("گزینه‌های پخش نامعتبر است");
             return false;
         }
     }
@@ -521,13 +540,13 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             created.setPlaybackSpeed(speed);
         } catch (RuntimeException e) {
             Log.e(TAG, "cannot create ExoPlayer", e);
-            failWithError(PlayerBridge.CODE_CODEC, "Ù¾Ù„ÛŒØ± Ø¯Ø§Ø®Ù„ÛŒ Ø±Ø§Ù‡â€ŒØ§Ù†Ø¯Ø§Ø²ÛŒ Ù†Ø´Ø¯");
+            failWithError(PlayerBridge.CODE_CODEC, "پلیر داخلی راه‌اندازی نشد");
         }
     }
 
     /**
      * (Re)builds the media item and seeks to {@code startMs}. Used for the first load, quality
-     * switches and subtitle changes â€” playback never restarts from zero.
+     * switches and subtitle changes — playback never restarts from zero.
      */
     private void prepareMediaItem(long startMs, boolean playWhenReady) {
         ExoPlayer current = player;
@@ -540,7 +559,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             current.prepare();
         } catch (RuntimeException e) {
             Log.e(TAG, "prepare failed for " + currentUrl(), e);
-            failWithError(PlayerBridge.CODE_UNKNOWN, "Ø¢Ù…Ø§Ø¯Ù‡â€ŒØ³Ø§Ø²ÛŒ Ù¾Ø®Ø´ Ù†Ø§Ù…ÙˆÙÙ‚ Ø¨ÙˆØ¯");
+            failWithError(PlayerBridge.CODE_UNKNOWN, "آماده‌سازی پخش ناموفق بود");
             return;
         }
         showLoading(true);
@@ -576,7 +595,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         boolean wasPlaying = player.isPlaying();
         prepareMediaItem(position, wasPlaying);
         updateTitleLabel();
-        showHint("Ú©ÛŒÙÛŒØª: " + currentQualityLabel());
+        showHint("کیفیت: " + currentQualityLabel());
         return true;
     }
 
@@ -586,7 +605,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             player.setPlaybackSpeed(speed);
         }
         updateSpeedUi();
-        showHint("Ø³Ø±Ø¹Øª Ù¾Ø®Ø´: " + formatSpeed(speed));
+        showHint("سرعت پخش: " + formatSpeed(speed));
     }
 
     private void updateSpeedUi() {
@@ -648,7 +667,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     }
 
     /**
-     * Codec policy (contract Â§4): refuse HEVC/AV1/anything without a platform decoder up-front so
+     * Codec policy (contract §4): refuse HEVC/AV1/anything without a platform decoder up-front so
      * the user never stares at a black screen, and mute AC-3/E-AC-3/DTS audio when the video is
      * decodable but the audio is not.
      */
@@ -664,7 +683,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             }
         }
         if (video == null) {
-            // No video track in the timeline yet (or an audio-only file) â€” wait for READY.
+            // No video track in the timeline yet (or an audio-only file) — wait for READY.
             return;
         }
         tracksAnalysed = true;
@@ -673,7 +692,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
         if (!hasPlatformDecoder(video)) {
             failWithError(PlayerBridge.CODE_CODEC,
-                    "Ú©Ø¯Ú© ÙˆÛŒØ¯ÛŒÙˆÛŒ Â«" + video + "Â» Ø¯Ø± Ø§ÛŒÙ† Ø¯Ø³ØªÚ¯Ø§Ù‡ Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ Ù†Ù…ÛŒâ€ŒØ´ÙˆØ¯");
+                    "کدک ویدیوی «" + video + "» در این دستگاه پشتیبانی نمی‌شود");
             return;
         }
 
@@ -683,7 +702,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                 player.setVolume(0f);
             }
             Log.w(TAG, "audio codec " + audio + " has no platform decoder: playing muted");
-            showHint("ØµØ¯Ø§ÛŒ Ø§ÛŒÙ† ÙØ§ÛŒÙ„ Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ Ù†Ù…ÛŒâ€ŒØ´ÙˆØ¯Ø› Ù¾Ø®Ø´ Ø¨ÛŒâ€ŒØµØ¯Ø§ Ø§Ø¯Ø§Ù…Ù‡ Ù…ÛŒâ€ŒÛŒØ§Ø¨Ø¯");
+            showHint("صدای این فایل پشتیبانی نمی‌شود؛ پخش بی‌صدا ادامه می‌یابد");
         }
 
         maybeEmitReady();
@@ -849,7 +868,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             target = Math.min(target, duration);
         }
         current.seekTo(target);
-        showHint(deltaMs < 0L ? "Û±Û° Ø«Ø§Ù†ÛŒÙ‡ Ø¹Ù‚Ø¨" : "Û±Û° Ø«Ø§Ù†ÛŒÙ‡ Ø¬Ù„Ùˆ");
+        showHint(deltaMs < 0L ? "۱۰ ثانیه عقب" : "۱۰ ثانیه جلو");
         updatePlaybackUi();
     }
 
@@ -931,14 +950,14 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
     private void updatePlayPauseUi() {
         boolean playing = player != null && player.isPlaying();
-        String glyph = playing ? "âšâš" : "â–¶";
+        String glyph = playing ? "❚❚" : "▶";
         if (playButton != null) {
             playButton.setText(glyph);
         }
         if (bigPlayButton != null) {
             boolean show = !playing && !locked && controlsVisible && !resultSent;
             bigPlayButton.setVisibility(show ? View.VISIBLE : View.GONE);
-            bigPlayButton.setText("â–¶");
+            bigPlayButton.setText("▶");
         }
     }
 
@@ -1080,7 +1099,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         controls.addView(buildTopBar(), topParams());
         controls.addView(buildBottomBar(), bottomParams());
 
-        TextView bigPlay = actionButton("â–¶");
+        TextView bigPlay = actionButton("▶");
         bigPlay.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f);
         bigPlay.setTextColor(COLOR_TEXT);
         bigPlay.setBackground(roundedBackground(0x99000000, 40f));
@@ -1088,7 +1107,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         bigPlayButton = bigPlay;
         controls.addView(bigPlay, new FrameLayout.LayoutParams(dp(78), dp(78), Gravity.CENTER));
 
-        TextView unlock = actionButton("Ø¨Ø§Ø² Ú©Ø±Ø¯Ù† Ù‚ÙÙ„");
+        TextView unlock = actionButton("باز کردن قفل");
         unlock.setVisibility(View.GONE);
         unlock.setOnClickListener(v -> toggleLock());
         lockFab = unlock;
@@ -1121,8 +1140,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         bar.setPadding(dp(10), dp(8), dp(10), dp(8));
         bar.setBackground(roundedBackground(COLOR_PANEL, 0f));
 
-        TextView close = actionButton("âœ•");
-        close.setContentDescription("Ø¨Ø³ØªÙ† Ù¾Ù„ÛŒØ±");
+        TextView close = actionButton("✕");
+        close.setContentDescription("بستن پلیر");
         close.setOnClickListener(v -> {
             showControls();
             finishPlayer("closed", null, null);
@@ -1142,7 +1161,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
         TextView speedChip = actionButton(formatSpeed(speed));
         speedChip.setTextColor(COLOR_GOLD);
-        speedChip.setContentDescription("Ø³Ø±Ø¹Øª Ù¾Ø®Ø´");
+        speedChip.setContentDescription("سرعت پخش");
         speedChip.setOnClickListener(v -> {
             showControls();
             showSpeedDialog();
@@ -1151,7 +1170,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         bar.addView(speedChip, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)));
 
-        TextView subtitleChip = actionButton("Ø²ÛŒØ±Ù†ÙˆÛŒØ³");
+        TextView subtitleChip = actionButton("زیرنویس");
         subtitleChip.setOnClickListener(v -> {
             showControls();
             showSubtitleDialog();
@@ -1159,8 +1178,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         bar.addView(subtitleChip, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)));
 
-        TextView moreChip = actionButton("â‹®");
-        moreChip.setContentDescription("Ú¯Ø²ÛŒÙ†Ù‡â€ŒÙ‡Ø§ÛŒ Ø¨ÛŒØ´ØªØ±");
+        TextView moreChip = actionButton("⋮");
+        moreChip.setContentDescription("گزینه‌های بیشتر");
         moreChip.setOnClickListener(v -> {
             showControls();
             showMoreDialog();
@@ -1235,15 +1254,15 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         transport.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         transport.setPadding(0, dp(8), 0, 0);
 
-        TextView rewind = actionButton("âˆ’Û±Û°");
-        rewind.setContentDescription("Û±Û° Ø«Ø§Ù†ÛŒÙ‡ Ø¹Ù‚Ø¨");
+        TextView rewind = actionButton("−۱۰");
+        rewind.setContentDescription("۱۰ ثانیه عقب");
         rewind.setOnClickListener(v -> {
             seekBy(-SEEK_STEP_MS);
             showControls();
         });
         transport.addView(rewind, new LinearLayout.LayoutParams(dp(72), dp(44)));
 
-        TextView play = actionButton("â–¶");
+        TextView play = actionButton("▶");
         play.setTextColor(Color.WHITE);
         play.setBackground(roundedBackground(COLOR_ACCENT, 22f));
         play.setOnClickListener(v -> togglePlayPause());
@@ -1253,8 +1272,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         playParams.rightMargin = dp(18);
         transport.addView(play, playParams);
 
-        TextView forward = actionButton("+Û±Û°");
-        forward.setContentDescription("Û±Û° Ø«Ø§Ù†ÛŒÙ‡ Ø¬Ù„Ùˆ");
+        TextView forward = actionButton("+۱۰");
+        forward.setContentDescription("۱۰ ثانیه جلو");
         forward.setOnClickListener(v -> {
             seekBy(SEEK_STEP_MS);
             showControls();
@@ -1361,10 +1380,10 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         }
         if (locked) {
             setControlsVisible(false);
-            showHint("Ù‚ÙÙ„ Ù„Ù…Ø³ ÙØ¹Ø§Ù„ Ø´Ø¯");
+            showHint("قفل لمس فعال شد");
         } else {
             showControls();
-            showHint("Ù‚ÙÙ„ Ù„Ù…Ø³ ØºÛŒØ±ÙØ¹Ø§Ù„ Ø´Ø¯");
+            showHint("قفل لمس غیرفعال شد");
         }
         updatePipParams(player != null && player.isPlaying());
     }
@@ -1374,7 +1393,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         if (playerView != null) {
             playerView.setResizeMode(ASPECT_MODES[aspectIndex]);
         }
-        showHint("ØªÙ†Ø§Ø³Ø¨ ØªØµÙˆÛŒØ±: " + ASPECT_LABELS[aspectIndex]);
+        showHint("تناسب تصویر: " + ASPECT_LABELS[aspectIndex]);
     }
 
     private void toggleOrientation() {
@@ -1382,12 +1401,12 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         setRequestedOrientation(landscapeOrientation
                 ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 : ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
-        showHint(landscapeOrientation ? "Ú†Ø±Ø®Ø´ Ø§ÙÙ‚ÛŒ" : "Ú†Ø±Ø®Ø´ Ø¹Ù…ÙˆØ¯ÛŒ");
+        showHint(landscapeOrientation ? "چرخش افقی" : "چرخش عمودی");
     }
 
     private void enterPip() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            showHint("ØªØµÙˆÛŒØ± Ø¯Ø± ØªØµÙˆÛŒØ± Ø¯Ø± Ø§ÛŒÙ† Ù†Ø³Ø®Ù‡ Ø§Ù†Ø¯Ø±ÙˆÛŒØ¯ Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ Ù†Ù…ÛŒâ€ŒØ´ÙˆØ¯");
+            showHint("تصویر در تصویر در این نسخه اندروید پشتیبانی نمی‌شود");
             return;
         }
         if (resultSent || isFinishing()) {
@@ -1398,16 +1417,16 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                     new PictureInPictureParams.Builder().setAspectRatio(PIP_ASPECT_RATIO);
             boolean entered = enterPictureInPictureMode(builder.build());
             if (!entered) {
-                showHint("ÙˆØ±ÙˆØ¯ Ø¨Ù‡ Ø­Ø§Ù„Øª ØªØµÙˆÛŒØ± Ø¯Ø± ØªØµÙˆÛŒØ± Ù…Ù…Ú©Ù† Ù†Ø´Ø¯");
+                showHint("ورود به حالت تصویر در تصویر ممکن نشد");
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "enterPip failed", e);
-            showHint("Ø­Ø§Ù„Øª ØªØµÙˆÛŒØ± Ø¯Ø± ØªØµÙˆÛŒØ± Ø¯Ø± Ø¯Ø³ØªØ±Ø³ Ù†ÛŒØ³Øª");
+            showHint("حالت تصویر در تصویر در دسترس نیست");
         }
     }
 
     /**
-     * Keeps the PiP window parameters ready and â€” on Android 12+ â€” lets the system auto-enter PiP
+     * Keeps the PiP window parameters ready and — on Android 12+ — lets the system auto-enter PiP
      * when the user leaves, but only while playback is actually running.
      */
     private void updatePipParams(boolean playingNow) {
@@ -1459,7 +1478,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
     private void showSpeedDialog() {
         final String[] labels = SPEED_LABELS.clone();
-        showListDialog("Ø³Ø±Ø¹Øª Ù¾Ø®Ø´", labels, (dialog, which) -> {
+        showListDialog("سرعت پخش", labels, (dialog, which) -> {
             if (which >= 0 && which < SPEEDS.length) {
                 applySpeed(SPEEDS[which]);
             }
@@ -1470,26 +1489,26 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         final List<String> labels = new ArrayList<>();
         final List<Runnable> actions = new ArrayList<>();
 
-        labels.add("ØªÙ†Ø§Ø³Ø¨ ØªØµÙˆÛŒØ±: " + ASPECT_LABELS[aspectIndex]);
+        labels.add("تناسب تصویر: " + ASPECT_LABELS[aspectIndex]);
         actions.add(this::cycleAspect);
 
         if (sources.size() > 1) {
-            labels.add("Ú©ÛŒÙÛŒØª: " + currentQualityLabel());
+            labels.add("کیفیت: " + currentQualityLabel());
             actions.add(this::showQualityDialog);
         }
 
-        labels.add("Ú†Ø±Ø®Ø´ ØµÙØ­Ù‡");
+        labels.add("چرخش صفحه");
         actions.add(this::toggleOrientation);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            labels.add("ØªØµÙˆÛŒØ± Ø¯Ø± ØªØµÙˆÛŒØ± (PiP)");
+            labels.add("تصویر در تصویر (PiP)");
             actions.add(this::enterPip);
         }
 
-        labels.add(locked ? "Ø¨Ø§Ø² Ú©Ø±Ø¯Ù† Ù‚ÙÙ„ Ù„Ù…Ø³" : "Ù‚ÙÙ„ Ù„Ù…Ø³");
+        labels.add(locked ? "باز کردن قفل لمس" : "قفل لمس");
         actions.add(this::toggleLock);
 
-        showListDialog("Ú¯Ø²ÛŒÙ†Ù‡â€ŒÙ‡Ø§ÛŒ Ø¨ÛŒØ´ØªØ±", labels.toArray(new String[0]), (dialog, which) -> {
+        showListDialog("گزینه‌های بیشتر", labels.toArray(new String[0]), (dialog, which) -> {
             if (which >= 0 && which < actions.size()) {
                 actions.get(which).run();
             }
@@ -1498,22 +1517,22 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
     private void showQualityDialog() {
         if (sources.size() <= 1) {
-            showHint("Ú©ÛŒÙÛŒØª Ø¯ÛŒÚ¯Ø±ÛŒ Ù…ÙˆØ¬ÙˆØ¯ Ù†ÛŒØ³Øª");
+            showHint("کیفیت دیگری موجود نیست");
             return;
         }
         String[] labels = new String[sources.size()];
         for (int i = 0; i < sources.size(); i++) {
             String quality = sources.get(i).quality;
             labels[i] = (quality == null || quality.isEmpty())
-                    ? "Ú©ÛŒÙÛŒØª " + toPersianDigits(String.valueOf(i + 1))
+                    ? "کیفیت " + toPersianDigits(String.valueOf(i + 1))
                     : quality;
         }
-        showListDialog("Ø§Ù†ØªØ®Ø§Ø¨ Ú©ÛŒÙÛŒØª", labels, (dialog, which) -> switchQuality(which));
+        showListDialog("انتخاب کیفیت", labels, (dialog, which) -> switchQuality(which));
     }
 
     private void showSubtitleDialog() {
         final List<String> labels = new ArrayList<>();
-        labels.add("Ø¨Ø¯ÙˆÙ† Ø²ÛŒØ±Ù†ÙˆÛŒØ³");
+        labels.add("بدون زیرنویس");
 
         final List<Tracks.Group> textGroups = new ArrayList<>();
         final List<Integer> textIndices = new ArrayList<>();
@@ -1531,13 +1550,13 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                 }
             }
         }
-        labels.add("Ø§ÙØ²ÙˆØ¯Ù† ÙØ§ÛŒÙ„ Ø²ÛŒØ±Ù†ÙˆÛŒØ³ (srt/vtt)");
+        labels.add("افزودن فایل زیرنویس (srt/vtt)");
         final int addIndex = labels.size() - 1;
 
-        showListDialog("Ø²ÛŒØ±Ù†ÙˆÛŒØ³", labels.toArray(new String[0]), (dialog, which) -> {
+        showListDialog("زیرنویس", labels.toArray(new String[0]), (dialog, which) -> {
             if (which == 0) {
                 disableTextTracks();
-                showHint("Ø²ÛŒØ±Ù†ÙˆÛŒØ³ Ø®Ø§Ù…ÙˆØ´ Ø´Ø¯");
+                showHint("زیرنویس خاموش شد");
             } else if (which == addIndex) {
                 pickSubtitleFile();
             } else {
@@ -1617,22 +1636,22 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                     .setOverrideForType(override)
                     .build();
             current.setTrackSelectionParameters(parameters);
-            showHint("Ø²ÛŒØ±Ù†ÙˆÛŒØ³ Ø§Ù†ØªØ®Ø§Ø¨ Ø´Ø¯");
+            showHint("زیرنویس انتخاب شد");
         } catch (RuntimeException e) {
             Log.w(TAG, "selectTextTrack failed", e);
-            showHint("Ø§Ù†ØªØ®Ø§Ø¨ Ø²ÛŒØ±Ù†ÙˆÛŒØ³ Ù…Ù…Ú©Ù† Ù†Ø´Ø¯");
+            showHint("انتخاب زیرنویس ممکن نشد");
         }
     }
 
     private String describeTextTrack(@Nullable Format format) {
         if (format == null) {
-            return "Ø²ÛŒØ±Ù†ÙˆÛŒØ³";
+            return "زیرنویس";
         }
         String label = format.label == null ? "" : format.label.trim();
         if (label.isEmpty()) {
             label = languageLabel(format.language);
         }
-        return label.isEmpty() ? "Ø²ÛŒØ±Ù†ÙˆÛŒØ³" : "Ø²ÛŒØ±Ù†ÙˆÛŒØ³: " + label;
+        return label.isEmpty() ? "زیرنویس" : "زیرنویس: " + label;
     }
 
     private String languageLabel(@Nullable String language) {
@@ -1641,13 +1660,13 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         }
         String code = language.toLowerCase(Locale.US);
         if (code.startsWith("fa") || code.equals("per") || code.equals("fas")) {
-            return "ÙØ§Ø±Ø³ÛŒ";
+            return "فارسی";
         }
         if (code.startsWith("en")) {
-            return "Ø§Ù†Ú¯Ù„ÛŒØ³ÛŒ";
+            return "انگلیسی";
         }
         if (code.startsWith("ar")) {
-            return "Ø¹Ø±Ø¨ÛŒ";
+            return "عربی";
         }
         return language;
     }
@@ -1663,7 +1682,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                     .build();
         } catch (RuntimeException e) {
             Log.w(TAG, "cannot build subtitle configuration for " + uri, e);
-            showHint("Ø§ÙØ²ÙˆØ¯Ù† Ø²ÛŒØ±Ù†ÙˆÛŒØ³ Ù…Ù…Ú©Ù† Ù†Ø´Ø¯");
+            showHint("افزودن زیرنویس ممکن نشد");
             return;
         }
         subtitleConfigs.add(configuration);
@@ -1699,7 +1718,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             startActivityForResult(intent, REQ_PICK_SUBTITLE);
         } catch (ActivityNotFoundException e) {
             Log.w(TAG, "no document picker on this device", e);
-            showHint("Ø¨Ø±Ù†Ø§Ù…Ù‡ Ø§Ù†ØªØ®Ø§Ø¨ ÙØ§ÛŒÙ„ ÛŒØ§ÙØª Ù†Ø´Ø¯");
+            showHint("برنامه انتخاب فایل یافت نشد");
         }
     }
 
@@ -1720,7 +1739,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         try {
             input = getContentResolver().openInputStream(source);
             if (input == null) {
-                showHint("Ø®ÙˆØ§Ù†Ø¯Ù† ÙØ§ÛŒÙ„ Ø²ÛŒØ±Ù†ÙˆÛŒØ³ Ù…Ù…Ú©Ù† Ù†Ø´Ø¯");
+                showHint("خواندن فایل زیرنویس ممکن نشد");
                 return;
             }
             ByteArrayOutputStream buffer = new ByteArrayOutputStream();
@@ -1731,7 +1750,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             }
             byte[] bytes = buffer.toByteArray();
             if (bytes.length == 0) {
-                showHint("ÙØ§ÛŒÙ„ Ø²ÛŒØ±Ù†ÙˆÛŒØ³ Ø®Ø§Ù„ÛŒ Ø§Ø³Øª");
+                showHint("فایل زیرنویس خالی است");
                 return;
             }
 
@@ -1758,12 +1777,12 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             }
             addSubtitleConfiguration(Uri.fromFile(target),
                     isVtt ? MimeTypes.TEXT_VTT : MimeTypes.APPLICATION_SUBRIP,
-                    isVtt ? "Ø²ÛŒØ±Ù†ÙˆÛŒØ³ (VTT)" : "Ø²ÛŒØ±Ù†ÙˆÛŒØ³ (SRT)", true);
+                    isVtt ? "زیرنویس (VTT)" : "زیرنویس (SRT)", true);
             sideLoadedSubtitleIndex = subtitleConfigs.size() - 1;
-            showHint(isVtt ? "Ø²ÛŒØ±Ù†ÙˆÛŒØ³ VTT Ø¨Ø§Ø±Ú¯Ø°Ø§Ø±ÛŒ Ø´Ø¯" : "Ø²ÛŒØ±Ù†ÙˆÛŒØ³ SRT Ø¨Ø§Ø±Ú¯Ø°Ø§Ø±ÛŒ Ø´Ø¯");
+            showHint(isVtt ? "زیرنویس VTT بارگذاری شد" : "زیرنویس SRT بارگذاری شد");
         } catch (IOException | RuntimeException e) {
             Log.w(TAG, "sideloadSubtitle failed", e);
-            showHint("Ø¨Ø§Ø±Ú¯Ø°Ø§Ø±ÛŒ Ø²ÛŒØ±Ù†ÙˆÛŒØ³ Ù†Ø§Ù…ÙˆÙÙ‚ Ø¨ÙˆØ¯");
+            showHint("بارگذاری زیرنویس ناموفق بود");
         } finally {
             closeQuietly(input);
         }
@@ -1791,7 +1810,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         }
         String base = title.isEmpty() ? "MwriFlix" : title;
         String quality = currentQualityLabel();
-        view.setText(quality.isEmpty() ? base : base + " â€¢ " + quality);
+        view.setText(quality.isEmpty() ? base : base + " • " + quality);
     }
 
     private String currentQualityLabel() {
@@ -1809,7 +1828,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         } else {
             text = String.valueOf(value);
         }
-        return toPersianDigits(text) + "Ã—";
+        return toPersianDigits(text) + "×";
     }
 
     private String formatTime(long millis) {
@@ -1831,14 +1850,14 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         for (int i = 0; i < chars.length; i++) {
             char c = chars[i];
             if (c >= '0' && c <= '9') {
-                chars[i] = (char) ('Û°' + (c - '0'));
+                chars[i] = (char) ('۰' + (c - '0'));
             }
         }
         return new String(chars);
     }
 
     // =============================================================================================
-    // Error mapping (contract Â§4: NETWORK / CODEC / UNKNOWN)
+    // Error mapping (contract §4: NETWORK / CODEC / UNKNOWN)
     // =============================================================================================
 
     private static String mapErrorCode(int errorCode) {
@@ -1859,23 +1878,23 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         String base;
         switch (code) {
             case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS:
-                base = "Ù¾Ø§Ø³Ø® Ù†Ø§Ù…Ø¹ØªØ¨Ø± Ø§Ø² Ø³Ø±ÙˆØ± Ù¾Ø®Ø´";
+                base = "پاسخ نامعتبر از سرور پخش";
                 break;
             case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED:
             case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT:
-                base = "Ø§ØªØµØ§Ù„ Ø¨Ù‡ Ø³Ø±ÙˆØ± Ù¾Ø®Ø´ Ø¨Ø±Ù‚Ø±Ø§Ø± Ù†Ø´Ø¯";
+                base = "اتصال به سرور پخش برقرار نشد";
                 break;
             case PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND:
-                base = "ÙØ§ÛŒÙ„ Ù¾Ø®Ø´ ÛŒØ§ÙØª Ù†Ø´Ø¯";
+                base = "فایل پخش یافت نشد";
                 break;
             case PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED:
-                base = "Ú©Ø¯Ú© Ø§ÛŒÙ† ÙØ§ÛŒÙ„ Ø¯Ø± Ø§ÛŒÙ† Ø¯Ø³ØªÚ¯Ø§Ù‡ Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ Ù†Ù…ÛŒâ€ŒØ´ÙˆØ¯";
+                base = "کدک این فایل در این دستگاه پشتیبانی نمی‌شود";
                 break;
             default:
-                base = "Ù¾Ø®Ø´ Ø§ÛŒÙ† ÙØ§ÛŒÙ„ Ù…Ù…Ú©Ù† Ù†Ø´Ø¯";
+                base = "پخش این فایل ممکن نشد";
                 break;
         }
-        return base + " (Ú©Ø¯ " + toPersianDigits(String.valueOf(code)) + ")";
+        return base + " (کد " + toPersianDigits(String.valueOf(code)) + ")";
     }
 
     // =============================================================================================

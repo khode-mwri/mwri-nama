@@ -1,4 +1,4 @@
-﻿/**
+/**
  * D1-Backed Rate Limiting & Brute-Force Protection
  */
 

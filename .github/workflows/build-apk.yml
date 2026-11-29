@@ -200,6 +200,14 @@ jobs:
             echo "- APK file: \`MwriFlix-${version}-${RUN_NUMBER}.apk\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Check source hygiene
+        working-directory: app
+        run: |
+          set -euo pipefail
+          # BOM / CRLF / invalid-JSON / truncated-Java guard. Runs before the slow
+          # Gradle step so these cheap mistakes fail in seconds, not minutes.
+          node ../tools/check-sources.mjs
+
       - name: Install JS dependencies
         working-directory: app
         run: |
