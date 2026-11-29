@@ -1,0 +1,441 @@
+# MwriFlix — Android APK build & release
+# =====================================================================================================
+# Trigger matrix
+#   push of a tag matching `v*`  -> signed `assembleRelease` + GitHub Release (prerelease when the tag
+#                                   contains a "-", e.g. v1.2.0-beta.1)
+#   workflow_dispatch            -> signed `assembleRelease`, published as a workflow artifact only
+#                                   (optional `version_name` input overrides the APK file label)
+#   pull_request -> main         -> unsigned `assembleDebug` only, as a compile check. PRs never see
+#                                   signing secrets and never create a release.
+#
+# This workflow does NOT touch the Cloudflare Workers deploy: `wrangler.json` publishes the repo root
+# as static assets, and `.github/**` is excluded from that upload by the `.git*` rule in
+# `.assetsignore`. Nothing here writes into the site bundle.
+#
+# Required repository secrets (release/dispatch runs only):
+#   ANDROID_KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+# Human checklist, keystore generation and disaster warnings: app/docs/RELEASE.md
+#
+# Signing is injected through Gradle/AGP's supported property path
+# (`-Pandroid.injected.signing.*`) — no signingConfig block and no keystore file is committed.
+name: Build MwriFlix APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: >-
+          Version name used in the APK file name (e.g. 1.2.3). Leave empty to use the pushed tag
+          (without the leading "v") or the versionName declared in app/android/app/build.gradle.
+        required: false
+        default: ''
+        type: string
+  pull_request:
+    branches:
+      - main
+
+# A newer commit on the same PR cancels the older run. Tag runs are NOT cancelled: a release must not
+# be torn down while it is being uploaded.
+concurrency:
+  group: 'build-apk-${{ github.ref }}'
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Least privilege by default; the release job re-declares `contents: write` (only it needs to write).
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+  ANDROID_PLATFORM: '36'
+  ANDROID_BUILD_TOOLS: '36.0.0'
+  GRADLE_PROJECT_DIR: app/android
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain versions
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          java -version
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-<unset>}"
+          echo "ANDROID_HOME=${ANDROID_HOME:-<unset>}"
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          # app/package-lock.json exists on disk but is not committed yet, so the only path that can
+          # be hashed today is app/package.json. Once the lockfile is committed, change this to
+          # app/package-lock.json and use `npm ci` in the install step (see app/docs/RELEASE.md).
+          cache-dependency-path: app/package.json
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          # `tools` is no longer served by Google's SDK repository and makes older setup-android
+          # invocations fail; install only platform-tools here. Platform 36 / build-tools 36.0.0 are
+          # pinned explicitly in the next step.
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install Android platform 36 + build-tools 36.0.0
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ -z "$sdk_root" ]; then
+            echo "::error title=No Android SDK::Neither ANDROID_SDK_ROOT nor ANDROID_HOME is set on this runner."
+            exit 1
+          fi
+
+          # setup-android normally puts sdkmanager on PATH; fall back to the runner's preinstalled SDK.
+          sdkmanager_bin="$(command -v sdkmanager || true)"
+          if [ -z "$sdkmanager_bin" ]; then
+            sdkmanager_bin="$(find "$sdk_root" -maxdepth 4 -type f -name sdkmanager 2>/dev/null | head -n1)"
+          fi
+          if [ -z "$sdkmanager_bin" ]; then
+            echo "::error title=sdkmanager not found::No sdkmanager under $sdk_root. Check the Set up Android SDK step."
+            exit 1
+          fi
+          echo "Using $sdkmanager_bin (SDK: $sdk_root)"
+
+          # sdkmanager is idempotent: already-installed packages are simply skipped.
+          yes | "$sdkmanager_bin" --licenses > /dev/null 2>&1 || true
+          "$sdkmanager_bin" --install "platforms;android-${ANDROID_PLATFORM}" "build-tools;${ANDROID_BUILD_TOOLS}"
+          "$sdkmanager_bin" --list_installed | grep -E "platforms;android-${ANDROID_PLATFORM}[[:space:]]|build-tools;${ANDROID_BUILD_TOOLS}[[:space:]]" || true
+
+      - name: Set up Gradle (wrapper + dependency cache)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve build mode and version name
+        id: meta
+        env:
+          REQUESTED_VERSION_NAME: ${{ inputs.version_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+
+          version="${REQUESTED_VERSION_NAME:-}"
+          source="workflow_dispatch input"
+
+          if [ -z "$version" ] && [ "$REF_TYPE" = "tag" ]; then
+            version="${REF_NAME#v}"
+            source="git tag ${REF_NAME}"
+          fi
+
+          if [ -z "$version" ]; then
+            # Fall back to the versionName declared in the (lead-owned) Gradle build file.
+            version="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*"\([^"]*\)".*/\1/p' \
+              "$GRADLE_PROJECT_DIR/app/build.gradle" | head -n1)"
+            source="app/android/app/build.gradle"
+          fi
+
+          if [ -z "$version" ]; then
+            version="0.0.0"
+            source="fallback"
+          fi
+
+          # Keep the artifact name portable: letters, digits, dot, dash, underscore only.
+          version="$(printf '%s' "$version" | tr -c 'A-Za-z0-9._-' '-')"
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            build_type="debug"
+            signing="false"
+          else
+            build_type="release"
+            signing="true"
+          fi
+
+          echo "version_name=$version" >> "$GITHUB_OUTPUT"
+          echo "build_type=$build_type" >> "$GITHUB_OUTPUT"
+          echo "signing=$signing" >> "$GITHUB_OUTPUT"
+          echo "apk_name=MwriFlix-${version}-${RUN_NUMBER}.apk" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Resolved build"
+            echo ""
+            echo "- event: \`${EVENT_NAME}\`"
+            echo "- version name: \`${version}\` (from ${source})"
+            echo "- build type: \`${build_type}\`"
+            echo "- APK file: \`MwriFlix-${version}-${RUN_NUMBER}.apk\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install JS dependencies
+        working-directory: app
+        run: |
+          set -euo pipefail
+          # `npm install` (not `npm ci`): app/package-lock.json is not committed yet.
+          npm install --no-audit --no-fund
+
+      - name: Sync web bundle into the Android project
+        working-directory: app
+        run: |
+          set -euo pipefail
+          npm run sync:web
+          npx cap sync android
+
+      - name: Restore release keystore
+        if: steps.meta.outputs.signing == 'true'
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error title=Missing signing secret::${name} is not set. Add all four secrets under Settings -> Secrets and variables -> Actions (see app/docs/RELEASE.md). Release builds cannot be signed without them."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "::error title=Release signing impossible::Signed release builds are required: refusing to produce an unsigned user-facing APK."
+            exit 1
+          fi
+
+          keystore_path="$GRADLE_PROJECT_DIR/keystore.jks"
+          umask 077
+          # Strip any wrapping/CR characters a Windows clipboard may have added, then decode.
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore_path"
+          if [ ! -s "$keystore_path" ]; then
+            echo "::error title=Corrupt keystore::ANDROID_KEYSTORE_BASE64 decoded to 0 bytes. Re-export it as described in app/docs/RELEASE.md."
+            exit 1
+          fi
+          chmod 600 "$keystore_path"
+
+          # Fail fast (and with a readable message) when the password / alias do not match the file.
+          if ! keytool -list -keystore "$keystore_path" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error title=Keystore check failed::keytool cannot open the restored keystore with KEYSTORE_PASSWORD and KEY_ALIAS. Check that all three secrets come from the same keystore."
+            exit 1
+          fi
+
+          keystore_type="$(keytool -list -keystore "$keystore_path" -storepass "$KEYSTORE_PASSWORD" 2>/dev/null \
+            | sed -n 's/^Keystore type:[[:space:]]*//p' | head -n1)"
+          keystore_type="${keystore_type:-PKCS12}"
+          echo "type=$keystore_type" >> "$GITHUB_OUTPUT"
+          echo "Restored keystore ($(wc -c < "$keystore_path") bytes, type ${keystore_type})"
+
+      - name: Build APK
+        working-directory: app/android
+        env:
+          BUILD_TYPE: ${{ steps.meta.outputs.build_type }}
+          KEYSTORE_TYPE: ${{ steps.keystore.outputs.type }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          # The checked-out tree may have lost the executable bit (Windows-authored commits).
+          chmod +x ./gradlew
+
+          if [ "$BUILD_TYPE" = "debug" ]; then
+            echo "::notice title=PR compile check::Building an unsigned debug APK. Release signing and publishing are skipped on pull requests."
+            ./gradlew --console=plain --stacktrace assembleDebug
+          else
+            # Supported AGP/Gradle signing injection: no signingConfig block lives in build.gradle.
+            ./gradlew --console=plain --stacktrace assembleRelease \
+              -Pandroid.injected.signing.store.file="$PWD/keystore.jks" \
+              -Pandroid.injected.signing.store.type="${KEYSTORE_TYPE:-PKCS12}" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          fi
+
+      - name: Collect APK, checksum, job summary
+        id: apk
+        env:
+          BUILD_TYPE: ${{ steps.meta.outputs.build_type }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist
+          apk_src="$(find "$GRADLE_PROJECT_DIR/app/build/outputs/apk/${BUILD_TYPE}" -type f -name '*.apk' 2>/dev/null | head -n1 || true)"
+          if [ -z "$apk_src" ]; then
+            echo "::error title=No APK produced::Nothing matched ${GRADLE_PROJECT_DIR}/app/build/outputs/apk/${BUILD_TYPE}/*.apk. Check the Gradle step above."
+            exit 1
+          fi
+          echo "Built: $apk_src"
+
+          cp "$apk_src" "dist/${APK_NAME}"
+          ( cd dist && sha256sum "$APK_NAME" | tee SHA256SUMS.txt )
+          sha="$(sha256sum "dist/${APK_NAME}" | cut -d' ' -f1)"
+          size="$(wc -c < "dist/${APK_NAME}")"
+
+          # Read the versionName/versionCode actually baked into the APK (build.gradle is lead-owned,
+          # so the CI label and the packaged version can legitimately diverge — surface it, don't hide it).
+          aapt2_bin="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -maxdepth 2 -type f -name aapt2 2>/dev/null | sort -V | tail -n1 || true)"
+          badging=""
+          if [ -n "$aapt2_bin" ]; then
+            badging="$("$aapt2_bin" dump badging "dist/${APK_NAME}" 2>/dev/null | head -n1 || true)"
+          fi
+          apk_version_name="$(printf '%s' "$badging" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          apk_version_code="$(printf '%s' "$badging" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
+          apk_package="$(printf '%s' "$badging" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
+
+          if [ -n "$apk_version_name" ] && [ "$apk_version_name" != "$VERSION_NAME" ]; then
+            echo "::warning title=Label differs from packaged version::The APK file is labelled ${VERSION_NAME} but the APK itself reports versionName '${apk_version_name}', versionCode '${apk_version_code}'. app/android/app/build.gradle (lead-owned) still hardcodes the version."
+          fi
+
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "size=$size" >> "$GITHUB_OUTPUT"
+          echo "apk_version_name=$apk_version_name" >> "$GITHUB_OUTPUT"
+          echo "apk_version_code=$apk_version_code" >> "$GITHUB_OUTPUT"
+
+          {
+            echo ""
+            echo "### APK"
+            echo ""
+            echo "| field | value |"
+            echo "| --- | --- |"
+            echo "| build type | \`${BUILD_TYPE}\` |"
+            echo "| APK file | \`${APK_NAME}\` |"
+            echo "| package | \`${apk_package:-?}\` |"
+            echo "| package versionName / versionCode | \`${apk_version_name:-?}\` / \`${apk_version_code:-?}\` |"
+            echo "| size | ${size} bytes |"
+            echo "| **SHA-256** | \`${sha}\` |"
+            echo ""
+            echo "Publish this checksum next to the download link. Verify with \`sha256sum ${APK_NAME}\` (Linux/macOS) or \`Get-FileHash ${APK_NAME} -Algorithm SHA256\` (Windows)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify APK signing (release only)
+        if: steps.meta.outputs.signing == 'true'
+        run: |
+          set -euo pipefail
+          apk="dist/${{ steps.meta.outputs.apk_name }}"
+          apksigner_bin="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -z "$apksigner_bin" ]; then
+            echo "::warning title=apksigner missing::Could not locate apksigner in the SDK; skipping signature verification."
+            exit 0
+          fi
+          if ! "$apksigner_bin" verify --verbose --print-certs "$apk"; then
+            echo "::error title=Unsigned release APK::The release APK is not signed. AGP signing injection (-Pandroid.injected.signing.*) did not take effect — check the four secrets and that no explicit signingConfig overrides the release build type."
+            exit 1
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ steps.meta.outputs.build_type }}-run-${{ github.run_number }}
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Remove restored keystore
+        if: always()
+        run: |
+          set -euo pipefail
+          rm -f "$GRADLE_PROJECT_DIR/keystore.jks"
+          echo "keystore removed from the workspace"
+
+  # ---------------------------------------------------------------------------------------------------
+  # Publishing happens in its own job so that `contents: write` is only granted where it is needed.
+  # ---------------------------------------------------------------------------------------------------
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          pattern: apk-release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify downloaded checksum
+        run: |
+          set -euo pipefail
+          ls -l dist
+          ( cd dist && sha256sum -c SHA256SUMS.txt )
+
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          apk="$(find dist -maxdepth 1 -type f -name '*.apk' | head -n1)"
+          if [ -z "$apk" ]; then
+            echo "::error title=No APK in artifact::The build artifact did not contain an APK."
+            exit 1
+          fi
+          sha="$(sha256sum "$apk" | cut -d' ' -f1)"
+          apk_file="$(basename "$apk")"
+
+          {
+            echo "### MwriFlix ${TAG}"
+            echo ""
+            echo "- APK: \`${apk_file}\`"
+            echo "- SHA-256: \`${sha}\`"
+            echo ""
+            echo "Verify the download before sideloading:"
+            echo ""
+            echo '```bash'
+            echo "sha256sum ${apk_file}   # expected: ${sha}"
+            echo '```'
+            echo ""
+            echo "Requires Android 7.0+ (minSdk 24). Install with \`adb install -r ${apk_file}\` or by opening the file on the device."
+          } > release-notes.md
+
+          # Tags containing a dash (v1.2.0-beta.1) are published as prereleases.
+          prerelease_args=()
+          case "$TAG" in
+            *-*)
+              prerelease_args=(--prerelease --latest=false)
+              echo "Tag ${TAG} contains '-' -> publishing as a prerelease."
+              ;;
+          esac
+
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release ${TAG} already exists -> updating assets and notes (idempotent re-run)."
+            gh release upload "$TAG" "$apk" dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "MwriFlix ${TAG}" --notes-file release-notes.md "${prerelease_args[@]}"
+          else
+            gh release create "$TAG" "$apk" dist/SHA256SUMS.txt \
+              --verify-tag \
+              --title "MwriFlix ${TAG}" \
+              --notes-file release-notes.md \
+              --generate-notes \
+              "${prerelease_args[@]}"
+          fi
+
+      - name: Release summary
+        run: |
+          set -euo pipefail
+          {
+            echo "### GitHub Release"
+            echo ""
+            echo "Published assets for \`${{ github.ref_name }}\` from run ${{ github.run_number }}."
+          } >> "$GITHUB_STEP_SUMMARY"
