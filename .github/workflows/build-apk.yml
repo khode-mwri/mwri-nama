@@ -446,6 +446,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      # gh needs a real repository to compute --generate-notes (previous tag), and the
+      # full history is required for that; without a checkout it fails with
+      # "fatal: not a git repository".
+      - name: Checkout (history for release notes)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download APK artifact
         uses: actions/download-artifact@v4
         with:
