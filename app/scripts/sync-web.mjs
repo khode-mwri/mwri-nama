@@ -43,8 +43,9 @@ const FILES = [
 const DIRS = ['js', 'fonts'];
 
 // Inside js/, only ship the minified bundles used by index.html, plus the
-// unminified diagnostics patch (it is loaded directly by index.html).
-const JS_KEEP = /(\.min\.js|^player-compat\.js)$/;
+// unminified patches loaded directly by index.html (player-compat.js and the
+// temporary «رایگان تا ۳۰ دی» campaign file free-access.js).
+const JS_KEEP = /(\.min\.js|^player-compat\.js|^free-access\.js)$/;
 
 // Files that must never be shipped even if present.
 const NEVER = [/\.map$/, /\.ts$/, /^_worker\.js$/, /\.sql$/];

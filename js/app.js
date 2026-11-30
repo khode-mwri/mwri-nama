@@ -2809,7 +2809,10 @@ class CinemaApp {
             const isDub = audio.isDubbed || (!audio.isSubbed && descHasDub && !descHasSub);
             const isSub = !isDub && (audio.isSubbed || descHasSub);
 
-            const qualityClean = this.detectSourceQuality(s.quality) || this.detectSourceQuality(s.url) || s.quality || 'کیفیت اصلی';
+            // Pass BOTH the label and the URL: the screener marker only exists in
+            // the filename for most sources, and a bare `a() || b()` chain would
+            // return the first (unmarked) result and drop it.
+            const qualityClean = this.detectSourceQuality(s.quality, s.url) || s.quality || 'کیفیت اصلی';
             const enhanced = {
                 ...s,
                 quality: qualityClean,
@@ -3004,6 +3007,29 @@ class CinemaApp {
     }
 
     detectSourceQuality(text, url = '') {
+        const label = this.detectSourceQualityBase(text, url);
+        return this.withScreenerSuffix(label, `${text || ''} ${url || ''}`);
+    }
+
+    /**
+     * Appends the screener marker to an already-detected quality label.
+     *
+     * Why here: both the movie list and the series list funnel through
+     * detectSourceQuality, and the series path replaces the upstream quality
+     * string with this result — so a marker added anywhere else is lost there.
+     * Adding the marker here also keeps the series dedupe key distinct, so a
+     * clean 1080p and a 1080p.CAM are no longer collapsed into one entry.
+     */
+    withScreenerSuffix(label, haystack) {
+        if (!label) return label;
+        if (label.indexOf('پرده') !== -1) return label;
+        const raw = String(haystack || '').replace(/%[0-9A-Fa-f]{2}/g, ' ');
+        // Whole-token match only: "camera"/"tsc"/"scrubs" must not match.
+        const isScreener = /(^|[^a-z0-9])(dvdscr|hdts|cam|tc|ts|scr)([^a-z0-9]|$)/i.test(raw) || raw.indexOf('پرده') !== -1;
+        return isScreener ? `${label} • 🎥 نسخه پردهای` : label;
+    }
+
+    detectSourceQualityBase(text, url = '') {
         const combined = `${text || ''} ${url || ''}`.toLowerCase();
         if (!combined.trim()) return '';
         const norm = this.normalizeDigits(combined);
@@ -3197,9 +3223,9 @@ class CinemaApp {
                 sources.forEach(src => {
                     if (!src || !src.url) return;
 
-                    // Quality precedence: source.quality -> source.url -> folder.title -> fallback
-                    const srcQuality = this.detectSourceQuality(src.quality) ||
-                                       this.detectSourceQuality(src.url) ||
+                    // Quality precedence: source.quality + source.url -> folder.title -> fallback
+                    // (one call with both inputs so the screener marker is not lost)
+                    const srcQuality = this.detectSourceQuality(src.quality, src.url) ||
                                        folderQuality ||
                                        'کیفیت اصلی';
 

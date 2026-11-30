@@ -36,6 +36,7 @@ const ALLOWED = [
   /^og-image\.(jpg|svg)$/,
   /^js\/(api|app|auth|comments|player|trailer)\.min\.js$/,
   /^js\/player-compat\.js$/,
+  /^js\/free-access\.js$/, // temporary «رایگان تا ۳۰ دی» campaign (loaded by index.html, no secrets)
   /^fonts\/[A-Za-z0-9._-]+\.woff2$/
 ];
 

@@ -65,16 +65,122 @@ export function cleanTitleForSearch(rawTitle) {
     return title;
 }
 
+/* ------------------------------------------------------------------------- */
+/* Screener / cam copy detection                                              */
+/* ------------------------------------------------------------------------- */
+
 /**
- * Parse video quality label from URL or filename
+ * Release-name tokens that mean "this is not the clean print".
+ * A token only counts when it is a **separate token** in the filename, so
+ * `Camila`, `Scrubs`, `TCB` or `hdtv` never match.
+ */
+const SCREENER_TOKENS = ['dvdscr', 'hdts', 'cam', 'ts', 'tc', 'scr'];
+
+/**
+ * Persian equivalent: «پرده» / «پردهای» (= screener copy, literally "curtain").
+ * All common spellings are kept: with ZWNJ, without ZWNJ, and space-separated
+ * («پرده ای» is tokenized as «پرده»). A ZWNJ stays *inside* the token, so
+ * unrelated words such as «پرده‌برداری» do not match.
+ */
+const SCREENER_TOKENS_FA = ['پرده', 'پرده\u200cای', 'پردهای'];
+
+/**
+ * Suffix appended to the human-readable quality label for screener copies.
+ * Clean files keep exactly the old label: other code compares those strings.
+ * The Persian word uses a ZWNJ («پردهای»), the correct Persian spelling.
+ */
+const SCREENER_LABEL_SUFFIX = ' • 🎥 نسخه پرده\u200cای';
+
+/**
+ * Normalize a filename for token matching:
+ * - malformed `%` escapes are tolerated (fall back to the raw text),
+ * - Persian spelling variants (Arabic ي/ى/ك) are folded,
+ * - everything is lower-cased.
+ * A ZWNJ is deliberately kept: it is part of Persian words, not a delimiter.
+ */
+function normalizeScreenerName(raw) {
+    let name = raw;
+    try {
+        name = decodeURIComponent(name);
+    } catch (e) {
+        // Malformed escape sequence: keep the raw text.
+    }
+    name = name
+        .replace(/[\u064a\u0649]/g, 'ی')
+        .replace(/\u0643/g, 'ک')
+        .toLowerCase();
+    return name;
+}
+
+/**
+ * Split a normalized name into tokens. Every non-alphanumeric character
+ * (`.`, `_`, `-`, space, brackets, parentheses, ...) is a delimiter, and the
+ * Persian letter range plus ZWNJ is kept inside tokens so «پرده‌ای» survives as
+ * one token while «پرده‌برداری» is a single, different token.
+ */
+function tokenizeScreenerName(name) {
+    return name
+        .split(/[^a-z0-9\u0600-\u06ff\u200c]+/)
+        .map(token => token.replace(/^\u200c+|\u200c+$/g, ''))
+        .filter(Boolean);
+}
+
+/**
+ * Detect whether a source URL or filename points at a cam/screener copy
+ * (a release that appeared before the clean print).
+ *
+ * @param {string|null|undefined} urlOrName Source URL or bare filename.
+ * @returns {{ isScreener: boolean, kind: 'cam'|'ts'|'hdts'|'tc'|'scr'|'dvdscr'|null }}
+ *
+ * Matches (token, case-insensitive): `Movie.2023.1080p.CAM.x264.mkv`,
+ * `Movie.2023.HDTS.mkv`, `Movie.2023.x264-TS.mkv`, `Movie.2023.DVDScr.mkv`,
+ * `Movie.2023.TC.mkv`, `فیلم.1080p.پرده‌ای.mkv`.
+ *
+ * Does not match: `Camila.2023.mkv`, `Scrubs.S01E01.mkv`, `Movie.TCB.mkv`,
+ * `Movie.2023.1080p.HDTV.mkv`, nor `1080p.HC.mkv` (HC is hardcoded subs, not a
+ * screener token).
+ */
+export function detectScreenerSource(urlOrName) {
+    const negative = { isScreener: false, kind: null };
+    if (typeof urlOrName !== 'string' || urlOrName.trim() === '') return negative;
+
+    // URL-level query/fragment, then percent-decoding (encoded names are common
+    // in catalog links: e.g. `...%43AM.mkv` is still a CAM copy).
+    const withoutQuery = urlOrName.split('#')[0].split('?')[0];
+    const normalized = normalizeScreenerName(withoutQuery);
+    const filename = normalized.split('/').pop() || normalized;
+
+    const tokens = tokenizeScreenerName(filename);
+    if (tokens.length === 0) return negative;
+
+    const seen = new Set(tokens);
+    for (const persianToken of SCREENER_TOKENS_FA) {
+        if (seen.has(persianToken)) return { isScreener: true, kind: 'scr' };
+    }
+    for (const kind of SCREENER_TOKENS) {
+        if (seen.has(kind)) return { isScreener: true, kind };
+    }
+    return negative;
+}
+
+/**
+ * Parse video quality label from URL or filename.
+ *
+ * Clean files keep the historical labels unchanged (`4K 2160p`,
+ * `1080p Full HD`, `720p HD`, `480p SD`, `کیفیت استاندارد`) because the
+ * frontend and the aggregator compare them. Cam/screener copies keep the same
+ * base label plus a clearly visible suffix, e.g.
+ * `1080p Full HD • 🎥 نسخه پردهای`.
  */
 export function parseF2MQuality(url) {
-    const filename = (url || '').split('/').pop() || '';
+    const raw = typeof url === 'string' ? url : (url == null ? '' : String(url));
+    const filename = raw.split('/').pop() || '';
     let res = 'کیفیت استاندارد';
     if (filename.includes('2160p') || filename.includes('4K')) res = '4K 2160p';
     else if (filename.includes('1080p')) res = '1080p Full HD';
     else if (filename.includes('720p')) res = '720p HD';
     else if (filename.includes('480p')) res = '480p SD';
+    if (detectScreenerSource(filename).isScreener) res += SCREENER_LABEL_SUFFIX;
     return res;
 }
 

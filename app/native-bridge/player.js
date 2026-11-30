@@ -10,8 +10,14 @@
  *   2. Keep localStorage["mwri_progress_<movieId>"] in sync with native playback so
  *      the web UI (resume banner, "continue watching") keeps working.
  *   3. Always fall back to the original web player when the native call fails, so
- *      playback never dead-ends.
+ *      playback never dead-ends — EXCEPT for plain http:// sources (and sources the
+ *      native player already failed on once): the page is https, so the browser
+ *      blocks those as mixed content and the web player can only show a dead-end
+ *      banner. Those sources are native-only, and if the native screen cannot take
+ *      them the user is told to download the file instead.
  *   4. Expose window.MwriNative.player = { open, close, setSpeed, isPlaying }.
+ *   5. Mark the page root with data-mwri-native so the site's CSS/JS can tell it is
+ *      running inside the app shell.
  *
  * On the website (no Capacitor) this file returns immediately and touches nothing.
  * ========================================================================== */
@@ -25,6 +31,17 @@
     var RESUME_MIN_SECONDS = 15;   // player.js only offers to resume beyond 15s
     var PATCH_POLL_MS = 150;
     var PATCH_POLL_LIMIT = 140;    // ~21s of retries while the site builds its player
+
+    // Shown when the native player rejected a source that the web player cannot save either
+    // (plain http:// media on this https page, or a source that already failed once).
+    var WEB_UNAVAILABLE_MESSAGE = 'پخش در اپ ممکن نشد — فایل را دانلود کنید';
+
+    // Page-root marker so the site's CSS/JS can tell it is running inside the Android shell.
+    var MARKER_ATTR = 'data-mwri-native';
+
+    // Sources the native player already failed on. They must not be handed back to the web
+    // player later in the session (see WEB_UNAVAILABLE_MESSAGE above).
+    var failedSources = {};        // normalised url -> true
 
     // --- Bail out completely outside the native app -------------------------------
 
@@ -58,6 +75,10 @@
         MwriNative.isNative = true;
     }
 
+    // Tell the site (CSS/JS) that this is the app shell. Re-applied by bootstrap() once the
+    // document element exists.
+    markPageRoot();
+
     // --- Tiny utilities -----------------------------------------------------------
 
     function log() {
@@ -81,6 +102,46 @@
 
     function asString(value) {
         return (value === null || value === undefined) ? '' : String(value);
+    }
+
+    /** Plain http:// media can only play in the native player: the page itself is https. */
+    function isHttpUrl(url) {
+        return /^http:\/\//i.test(asString(url).trim());
+    }
+
+    function sourceKey(url) {
+        return asString(url).trim();
+    }
+
+    function markSourceFailed(url) {
+        var key = sourceKey(url);
+        if (!key) {
+            return;
+        }
+        if (failedSources[key] === true) {
+            return;
+        }
+        failedSources[key] = true;
+        log('source marked as failed for the native-only path', key);
+    }
+
+    function hasSourceFailed(url) {
+        var key = sourceKey(url);
+        return !!key && failedSources[key] === true;
+    }
+
+    /**
+     * Page-root marker (`html[data-mwri-native]`). documentElement may not exist yet at
+     * document-start, so every caller is guarded and bootstrap() sets it again.
+     */
+    function markPageRoot() {
+        try {
+            if (document.documentElement) {
+                document.documentElement.setAttribute(MARKER_ATTR, '1');
+            }
+        } catch (e) {
+            /* the marker must never break the page */
+        }
     }
 
     function toast(message) {
@@ -384,10 +445,22 @@
         }
         warn('native playback failed', code, message);
 
-        // Persist where we got to so the web player can resume there.
+        // Persist where we got to so a retry (native or web) can resume there.
         if (active && active.movieId && lastPositionSec > MIN_SAVE_SECONDS) {
             writeProgress(active.movieId, lastPositionSec, lastDurationSec);
         }
+
+        markSourceFailed(active ? active.url : '');
+
+        if (active && active.nativeOnly) {
+            // The source is plain http:// (the browser blocks it on this https page) or the native
+            // player already failed on it: the web player is not a fallback that can work.
+            warn('web fallback suppressed for a native-only source');
+            toast(WEB_UNAVAILABLE_MESSAGE);
+            finishSession();
+            return;
+        }
+
         fallbackToWeb(code, message);
     }
 
@@ -410,6 +483,14 @@
         var session = active;
         if (!session) {
             warn('no active session to fall back from');
+            return;
+        }
+        if (session.nativeOnly) {
+            // Mixed content / previously failed source: the web player would only show the
+            // "مرورگر پخش مستقیم را مسدود کرد" banner. Tell the user what actually works.
+            warn('web fallback suppressed for a native-only source', code, message);
+            toast(WEB_UNAVAILABLE_MESSAGE);
+            finishSession();
             return;
         }
         if (session.fallbackDone) {
@@ -511,6 +592,7 @@
         if (typeof url !== 'string' || !url) {
             return null;
         }
+        var httpSource = isHttpUrl(url);
         return {
             movie: movie,
             url: url,
@@ -520,7 +602,13 @@
             title: titleFor(movie),
             subtitleUrl: subtitleFor(movie),
             opened: false,
-            fallbackDone: false
+            fallbackDone: false,
+            // "Native only" sources never reach the web player: plain http:// media would be
+            // blocked as mixed content, and a source that failed natively once already proved
+            // the web player is not the answer.
+            httpSource: httpSource,
+            nativeOnly: httpSource || hasSourceFailed(url),
+            nativeOpened: false
         };
     }
 
@@ -544,17 +632,37 @@
 
         attachListeners();
         return callNative('open', options).then(function (result) {
+            // Resolving counts as "the native player took the request", even for a partial
+            // result (audioUnsupported / timedOut): after this point a native-only source must
+            // never be handed back to the web player.
+            session.nativeOpened = true;
             if (active === session) {
                 session.opened = true;
             }
             if (result && result.audioUnsupported) {
                 toast('صدای این فایل در این دستگاه پشتیبانی نمی‌شود؛ پخش بی‌صدا ادامه می‌یابد.');
             }
-            log('native player opened', session.movieId || '(no id)');
+            log('native player opened', session.movieId || '(no id)',
+                session.httpSource ? '(http source)' : '');
             return result;
         }, function (error) {
             var code = (error && error.code) ? asString(error.code) : 'UNKNOWN';
             warn('native open failed', code, error && error.message);
+            markSourceFailed(session.url);
+
+            if (session.nativeOnly) {
+                // The web player cannot play this source (mixed content / known failure), so do
+                // not send the user into the "مرورگر پخش مستقیم را مسدود کرد" dead end.
+                if (active === session) {
+                    session.fallbackDone = true;
+                    toast(WEB_UNAVAILABLE_MESSAGE);
+                    finishSession();
+                } else {
+                    log('native-only session was replaced; no fallback needed');
+                }
+                throw error;
+            }
+
             fallbackToWeb(code, error && error.message);
             throw error;
         });
@@ -571,8 +679,8 @@
         return !!resolvePlugin();
     }
 
-    function patchPlay() {
-        var player = window.mxPlayer;
+    function patchPlay(playerArg) {
+        var player = playerArg || window.mxPlayer;
         if (!player || typeof player.play !== 'function') {
             return false;
         }
@@ -585,7 +693,10 @@
         patchTarget = player;
 
         var patched = function (movie, url, quality, allSources) {
-            if (!nativeAvailable()) {
+            var nativeOnly = isHttpUrl(url) || hasSourceFailed(url);
+
+            if (!nativeAvailable() && !nativeOnly) {
+                // No native plugin (unexpected, but never lose playback): use the web player.
                 return originalPlay.apply(originalThis, [movie, url, quality, allSources]);
             }
             var session = buildSession(movie, url, quality, allSources);
@@ -603,7 +714,12 @@
             lastPositionSec = 0;
             lastDurationSec = 0;
 
-            openNativePlayer(session).catch(noop); // rejection already triggers the fallback
+            if (session.nativeOnly) {
+                log('native-only source: the web player is skipped',
+                    session.httpSource ? 'http://' : 'source failed natively before');
+            }
+
+            openNativePlayer(session).catch(noop); // rejection already toasts / falls back
             return undefined;
         };
 
@@ -614,12 +730,48 @@
             warn('cannot patch mxPlayer.play', e);
             return false;
         }
+        markPageRoot();
         log('mxPlayer.play intercepted for the native player');
         return true;
     }
 
+    /**
+     * The site creates window.mxPlayer when its own bundle finishes. Polling every 150 ms is
+     * enough most of the time, but a click in the gap lets the web player open first (and the
+     * mixed-content banner is then already on screen). This trap patches the instance at the
+     * moment the site assigns it; polling stays as the engine-compatibility fallback.
+     */
+    function trapPlayerAssignment() {
+        if (window.mxPlayer) {
+            return patchPlay(window.mxPlayer);
+        }
+        try {
+            var stored = window.mxPlayer;
+            Object.defineProperty(window, 'mxPlayer', {
+                configurable: true,
+                enumerable: true,
+                get: function () { return stored; },
+                set: function (value) {
+                    stored = value;
+                    markPageRoot();
+                    try {
+                        patchPlay(value);
+                    } catch (e) {
+                        warn('cannot patch mxPlayer on assignment', e);
+                    }
+                }
+            });
+            log('window.mxPlayer assignment trapped; the native player wins the first click too');
+            return false;
+        } catch (e) {
+            warn('cannot trap window.mxPlayer; falling back to polling', e);
+            return false;
+        }
+    }
+
     function bootstrap() {
-        if (patchPlay()) {
+        markPageRoot();
+        if (trapPlayerAssignment()) {
             return;
         }
         var attempts = 0;
@@ -637,6 +789,7 @@
         // Also retry once the page is fully loaded (app.js may build the player late).
         if (typeof window.addEventListener === 'function') {
             window.addEventListener('load', function () {
+                markPageRoot();
                 if (patchPlay()) {
                     window.clearInterval(timer);
                 }

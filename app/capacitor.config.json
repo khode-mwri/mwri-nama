@@ -4,7 +4,11 @@
   "webDir": "www",
   "server": {
     "url": "https://mwri.app",
-    "allowNavigation": ["mwri.app", "*.mwri.app"],
+    "allowNavigation": [
+      "mwri.app",
+      "*.mwri.app",
+      "mwri-nama.mmdproiran.workers.dev"
+    ],
     "cleartext": false
   },
   "android": {

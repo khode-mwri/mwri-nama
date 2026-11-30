@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>MwriFlix — اتصال برقرار نشد</title>
+<style>
+  :root {
+    --bg: #0b0d12;
+    --panel: #14161d;
+    --text: #eef1f7;
+    --muted: #a9b1c2;
+    --accent: #f5c451;
+    --accent-pressed: #e0ad2f;
+    --border: #262a35;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Tahoma, "Vazirmatn", sans-serif;
+  }
+  body {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px 20px calc(24px + env(safe-area-inset-bottom));
+  }
+  .card {
+    width: 100%;
+    max-width: 420px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 30px 24px 26px;
+    text-align: center;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .45);
+  }
+  .logo {
+    width: 76px;
+    height: 76px;
+    margin: 0 auto 20px;
+    display: block;
+  }
+  .wordmark {
+    font-size: 1.05rem;
+    font-weight: 800;
+    letter-spacing: .08em;
+    color: var(--accent);
+    margin: 0 0 18px;
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+  h1 {
+    font-size: 1.32rem;
+    line-height: 1.5;
+    margin: 0 0 12px;
+    font-weight: 800;
+  }
+  p {
+    margin: 0;
+    font-size: .95rem;
+    line-height: 1.9;
+    color: var(--muted);
+  }
+  button {
+    width: 100%;
+    margin-top: 22px;
+    border: 0;
+    border-radius: 12px;
+    padding: 14px 20px;
+    font-family: inherit;
+    font-size: 1.02rem;
+    font-weight: 800;
+    color: #12141a;
+    background: var(--accent);
+    cursor: pointer;
+    transition: transform .12s ease, background-color .12s ease, opacity .12s ease;
+  }
+  button:active { transform: scale(.985); background: var(--accent-pressed); }
+  button[disabled] { opacity: .62; cursor: default; transform: none; }
+  .hint {
+    margin-top: 16px;
+    font-size: .8rem;
+    line-height: 1.9;
+    color: #7d869a;
+  }
+  .status {
+    margin-top: 14px;
+    min-height: 1.2em;
+    font-size: .82rem;
+    color: var(--accent);
+  }
+</style>
+</head>
+<body>
+  <main class="card">
+    <svg class="logo" viewBox="0 0 96 96" role="img" aria-label="MwriFlix">
+      <defs>
+        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#f5c451"></stop>
+          <stop offset="1" stop-color="#c98a1d"></stop>
+        </linearGradient>
+      </defs>
+      <rect x="4" y="4" width="88" height="88" rx="24" fill="#1b1f2a" stroke="#2c3242" stroke-width="2"></rect>
+      <path d="M38 30.5v35a2 2 0 0 0 3.05 1.7l28.6-17.5a2 2 0 0 0 0-3.4L41.05 28.8A2 2 0 0 0 38 30.5z"
+            fill="url(#g)"></path>
+    </svg>
+    <p class="wordmark">MwriFlix</p>
+    <h1>اتصال برقرار نشد</h1>
+    <p>
+      دسترسی به سرور موری‌فلیکس برقرار نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.
+      اگر از داخل ایران وصل می‌شوید، ممکن است اینترنت شما به این سرور دسترسی نداشته باشد.
+    </p>
+    <button id="retry" type="button">تلاش دوباره</button>
+    <div class="status" id="status" role="status" aria-live="polite"></div>
+    <p class="hint">اپلیکیشن به‌طور خودکار چند مسیر دیگر را هم امتحان می‌کند.</p>
+  </main>
+<script>
+  (function () {
+    'use strict';
+
+    var button = document.getElementById('retry');
+    var status = document.getElementById('status');
+    var busy = false;
+    var resetTimer = null;
+
+    function unbusy() {
+      busy = false;
+      if (button) {
+        button.disabled = false;
+        button.textContent = 'تلاش دوباره';
+      }
+    }
+
+    function retry() {
+      if (busy) { return; }
+      busy = true;
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'در حال تلاش دوباره…';
+      }
+      if (status) { status.textContent = 'در حال اتصال به سرور…'; }
+
+      try {
+        if (window.MwriShell && typeof window.MwriShell.retry === 'function') {
+          window.MwriShell.retry();
+        } else {
+          // Opened outside the Android shell (e.g. a preview): fall back to a plain navigation.
+          window.location.assign('https://mwri.app');
+          return;
+        }
+      } catch (e) {
+        try { window.location.assign('https://mwri.app'); } catch (ignored) {}
+        return;
+      }
+
+      // If the shell could not start a new navigation after a few seconds, re-enable the button.
+      resetTimer = window.setTimeout(function () {
+        resetTimer = null;
+        unbusy();
+        if (status) { status.textContent = 'هنوز پاسخی از سرور نرسیده است؛ دوباره تلاش کنید.'; }
+      }, 12000);
+    }
+
+    if (button) {
+      button.addEventListener('click', retry);
+    }
+  })();
+</script>
+</body>
+</html>
