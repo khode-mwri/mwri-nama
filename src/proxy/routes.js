@@ -76,7 +76,9 @@ const RATE_MEMORY_MAX_ENTRIES = 5000;
 const RATE_LIMIT_CONFIG = {
     proxy: { perMinute: 120, envKey: 'RATE_LIMIT_PROXY_PER_MIN' },
     stream: { perMinute: 30, envKey: 'RATE_LIMIT_STREAM_PER_MIN' },
-    'extra-sources': { perMinute: 10, envKey: 'RATE_LIMIT_EXTRA_SOURCES_PER_MIN' }
+    'extra-sources': { perMinute: 10, envKey: 'RATE_LIMIT_EXTRA_SOURCES_PER_MIN' },
+    'sub-proxy': { perMinute: 20, envKey: 'RATE_LIMIT_SUB_PROXY_PER_MIN' },
+    'tmdb-backdrop': { perMinute: 30, envKey: 'RATE_LIMIT_TMDB_PER_MIN' }
 };
 
 /** action|ip|windowId -> { count, expiresAt } (per isolate, best effort) */
@@ -157,6 +159,61 @@ async function bumpEdgeRateCounter(request, action, ip, windowId, limit, ctx) {
         // Best effort only: never fail a user request because the counter broke.
         return true;
     }
+}
+
+/** Largest subtitle we are willing to pull through the edge. */
+const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
+
+/**
+ * SSRF guard for the subtitle proxy.
+ *
+ * /api/sub-proxy has to accept a user-supplied URL (people paste subtitle links
+ * from arbitrary hosts), so it cannot use a host allow-list. It must instead
+ * refuse anything that could reach the network the Worker runs in: loopback,
+ * RFC1918, CGNAT, link-local, cloud metadata, .local/.internal names, embedded
+ * credentials and non-http(s) schemes.
+ */
+function isSafeOutboundUrl(rawUrl) {
+    if (typeof rawUrl !== 'string') return false;
+    const value = rawUrl.trim();
+    if (!value || value.length > 2048) return false;
+
+    let parsed;
+    try {
+        parsed = new URL(value);
+    } catch (e) {
+        return false;
+    }
+
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host) return false;
+
+    if (host === 'localhost' || host.endsWith('.localhost')) return false;
+    if (host.endsWith('.local') || host.endsWith('.internal')) return false;
+    if (host === 'metadata' || host === 'metadata.google.internal') return false;
+    if (host === '169.254.169.254') return false;
+
+    const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (v4) {
+        const nums = v4.slice(1).map((n) => Number(n));
+        if (nums.some((n) => !Number.isInteger(n) || n > 255)) return false;
+        const [a, b] = nums;
+        if (a === 0 || a === 10 || a === 127) return false;
+        if (a === 169 && b === 254) return false;
+        if (a === 172 && b >= 16 && b <= 31) return false;
+        if (a === 192 && b === 168) return false;
+        if (a === 100 && b >= 64 && b <= 127) return false;
+    }
+
+    if (host.includes(':')) {
+        if (host === '::' || host === '::1') return false;
+        if (host.startsWith('fe80') || host.startsWith('fc') || host.startsWith('fd')) return false;
+    }
+
+    return true;
 }
 
 /**
@@ -469,15 +526,39 @@ export async function handleProxyRoute(request, env, ctx) {
 
     // Subtitle Proxy to bypass CORS: /api/sub-proxy?url=...
     if (url.pathname.startsWith('/api/sub-proxy')) {
+        // This route fetches an arbitrary URL on behalf of the caller, so it is the
+        // most attractive SSRF target in the app; gate it like every other route.
+        if (!(await isAuthorizedClientRequestWithEnv(request, env))) {
+            return new Response('Access Denied', { status: 403 });
+        }
+
+        const subRate = await checkClientRateLimit(request, env, ctx, 'sub-proxy');
+        if (!subRate.allowed) return rateLimitedResponse(subRate);
+
         const targetUrl = url.searchParams.get('url');
         if (!targetUrl) {
             return new Response('Missing url parameter', { status: 400 });
         }
+        if (!isSafeOutboundUrl(targetUrl)) {
+            return new Response('Access Denied: host or resource not permitted', { status: 403 });
+        }
         try {
             const subRes = await fetch(targetUrl, {
-                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+                redirect: 'follow'
             });
-            const text = await subRes.text();
+            if (!subRes.ok) {
+                return new Response('Failed to fetch subtitle', { status: 502 });
+            }
+            // A redirect can land anywhere; re-validate the final URL.
+            if (!isSafeOutboundUrl(subRes.url)) {
+                return new Response('Access Denied: host or resource not permitted', { status: 403 });
+            }
+            const declaredLength = Number(subRes.headers.get('content-length') || 0);
+            if (declaredLength > MAX_SUBTITLE_BYTES) {
+                return new Response('Subtitle too large', { status: 413 });
+            }
+            const text = (await subRes.text()).slice(0, MAX_SUBTITLE_BYTES);
             let vttText = text;
             if (!text.trim().startsWith('WEBVTT')) {
                 vttText = 'WEBVTT\n\n' + text.replace(/(\d+:\d+:\d+),(\d+)/g, '$1.$2');
@@ -500,6 +581,13 @@ export async function handleProxyRoute(request, env, ctx) {
 
     // Handle TMDB Backdrop Service: /api/tmdb-backdrop?title=...&year=...&type=...
     if (url.pathname.startsWith('/api/tmdb-backdrop')) {
+        // Without this, anyone could drive our TMDB quota from a curl loop.
+        if (!(await isAuthorizedClientRequestWithEnv(request, env))) {
+            return apiJson({ backdrop: null }, 403);
+        }
+        const tmdbRate = await checkClientRateLimit(request, env, ctx, 'tmdb-backdrop');
+        if (!tmdbRate.allowed) return rateLimitedResponse(tmdbRate);
+
         const rawTitle = url.searchParams.get('title');
         const year = url.searchParams.get('year') || '';
         const type = url.searchParams.get('type') || '';
