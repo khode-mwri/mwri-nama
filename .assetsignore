@@ -1,14 +1,45 @@
-_worker.js
-.git*
-README.md
-wrangler.json*
+# ============================================================================
+# .assetsignore — EVERYTHING here is uploaded to Cloudflare and served
+# publicly at https://mwri.app/... by the Workers `assets` binding.
+# This file is a DENY list: anything not listed is published.
+# ============================================================================
 
-# --- Android app / build artifacts (must never be published as site assets) ---
-app/
-tools/
+# --- Server-side code and data: never publish -------------------------------
+_worker.js
+src/
+migrations/
+wrangler.json*
+package.json
+package-lock.json
+*.sql
+*.md
+.git*
 node_modules/
+
+# --- Tooling / scripts that reveal internal endpoints ------------------------
+tools/
+scripts/
+*.py
+*.mjs
+*.yml
+*.yaml
+*.toml
+
+# --- Android app / build artifacts ------------------------------------------
+app/
 *.apk
 *.aab
 *.jks
 *.keystore
 *.map
+
+# --- Readable frontend sources (the site only loads the .min.js bundles) -----
+js/api.js
+js/app.js
+js/auth.js
+js/comments.js
+js/player.js
+js/trailer.js
+
+# js/player-compat.js is intentionally NOT excluded: index.html loads it
+# directly (it contains no secrets).

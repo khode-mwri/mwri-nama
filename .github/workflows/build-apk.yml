@@ -210,6 +210,9 @@ jobs:
           # BOM / CRLF / invalid-JSON / truncated-Java guard. Runs before the slow
           # Gradle step so these cheap mistakes fail in seconds, not minutes.
           node ../tools/check-sources.mjs
+          # The repo root is published verbatim as Cloudflare Workers assets; this
+          # fails the build if server code or a secret could reach https://mwri.app.
+          node ../tools/check-assets-scope.mjs
 
       - name: Install JS dependencies
         working-directory: app

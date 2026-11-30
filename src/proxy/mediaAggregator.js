@@ -6,7 +6,15 @@
 
 import { cleanTitleForSearch, parseF2MQuality } from '../utils/helpers.js';
 
-export const TMDB_API_KEY = 'REDACTED_TMDB_KEY';
+// TMDB key is provisioned as a Worker secret (`wrangler secret put TMDB_API_KEY`) and is
+// read from `env` only. This repository is public: never hardcode it again.
+let tmdbMissingLogged = false;
+
+function logTmdbMissing() {
+    if (tmdbMissingLogged) return;
+    tmdbMissingLogged = true;
+    console.error('[mediaAggregator] TMDB_API_KEY is not configured; backdrops are disabled.');
+}
 
 export async function fetchF2MSources(rawTitle, year, type = 'movie') {
     const q = cleanTitleForSearch(rawTitle);
@@ -162,7 +170,14 @@ export function scoreTmdbCandidate(cand, query, targetYear, targetType) {
     return score;
 }
 
-export async function fetchTmdbBackdrop(rawTitle, year, type) {
+export async function fetchTmdbBackdrop(env, rawTitle, year, type) {
+    const tmdbApiKey = env && env.TMDB_API_KEY;
+    if (!tmdbApiKey) {
+        // Posters/backdrops are cosmetic: degrade gracefully instead of failing the request.
+        logTmdbMissing();
+        return { backdrop: null };
+    }
+
     let q = cleanTitleForSearch(rawTitle);
     if (!q) return { backdrop: null };
 
@@ -179,13 +194,13 @@ export async function fetchTmdbBackdrop(rawTitle, year, type) {
 
     const endpoints = [];
     if (isMovie) {
-        endpoints.push(`https://api.themoviedb.org/3/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(q)}&include_adult=false${targetYear ? `&year=${targetYear}` : ''}`);
-        endpoints.push(`https://api.themoviedb.org/3/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(q)}&include_adult=false`);
+        endpoints.push(`https://api.themoviedb.org/3/search/movie?api_key=${tmdbApiKey}&query=${encodeURIComponent(q)}&include_adult=false${targetYear ? `&year=${targetYear}` : ''}`);
+        endpoints.push(`https://api.themoviedb.org/3/search/movie?api_key=${tmdbApiKey}&query=${encodeURIComponent(q)}&include_adult=false`);
     } else if (isTv) {
-        endpoints.push(`https://api.themoviedb.org/3/search/tv?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(q)}&include_adult=false${targetYear ? `&first_air_date_year=${targetYear}` : ''}`);
-        endpoints.push(`https://api.themoviedb.org/3/search/tv?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(q)}&include_adult=false`);
+        endpoints.push(`https://api.themoviedb.org/3/search/tv?api_key=${tmdbApiKey}&query=${encodeURIComponent(q)}&include_adult=false${targetYear ? `&first_air_date_year=${targetYear}` : ''}`);
+        endpoints.push(`https://api.themoviedb.org/3/search/tv?api_key=${tmdbApiKey}&query=${encodeURIComponent(q)}&include_adult=false`);
     }
-    endpoints.push(`https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(q)}&include_adult=false`);
+    endpoints.push(`https://api.themoviedb.org/3/search/multi?api_key=${tmdbApiKey}&query=${encodeURIComponent(q)}&include_adult=false`);
 
     let allResults = [];
     for (const ep of endpoints) {

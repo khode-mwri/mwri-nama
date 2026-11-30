@@ -10,18 +10,29 @@ import { ensureD1, acquireLock, releaseLock } from '../db/index.js';
 import { purgeExpiredSessions } from '../auth/session.js';
 import { purgeStaleRateLimits } from '../auth/rateLimiter.js';
 
-export const TELEGRAM_BOT_TOKEN = 'REDACTED_TELEGRAM_BOT_TOKEN';
+// Public channel handle (not a secret).
 export const TELEGRAM_CHAT_ID = '@Mwriflix';
-export const GEMINI_API_KEY = 'REDACTED_GEMINI_KEY';
 export const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 
-export const API_BASE = 'https://server-hi-speed-iran.info/api/';
-export const API_KEY = 'REDACTED_UPSTREAM_API_KEY';
+// All credentials and the upstream content host are Worker secrets read from `env` only
+// (`wrangler secret put NAME`): TELEGRAM_BOT_TOKEN, GEMINI_API_KEY, UPSTREAM_API_KEY,
+// UPSTREAM_API_BASE. This repository is public: never hardcode them again.
+const missingConfigLogged = new Set();
+
+function logMissingConfig(name) {
+    if (missingConfigLogged.has(name)) return;
+    missingConfigLogged.add(name);
+    console.error(`[telegram] ${name} is not configured; the related automation is disabled.`);
+}
 
 const BOLLYWOOD_REGEX = /\b(bollywood|hindi|tollywood|kollywood|mollywood|sandalwood|mumbai|shah rukh khan|salman khan|aamir khan|deepika padukone|ranveer singh|ranbir kapoor|alia bhatt|akshay kumar|hrithik roshan|priyanka chopra|karan johar|pan-india)\b/i;
 
 export async function callGemini(prompt, env = {}, maxTokens = 1000) {
-    const key = (env && env.GEMINI_API_KEY) || GEMINI_API_KEY;
+    const key = env && env.GEMINI_API_KEY;
+    if (!key) {
+        logMissingConfig('GEMINI_API_KEY');
+        throw new Error('سرویس هوش مصنوعی پیکربندی نشده است.');
+    }
     for (const model of GEMINI_MODELS) {
         try {
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`;
@@ -220,6 +231,16 @@ function isSimilarStory(titleA, titleB) {
 }
 
 export async function processHollywoodNews(env, force = false) {
+    const botToken = env && env.TELEGRAM_BOT_TOKEN;
+    if (!botToken) {
+        logMissingConfig('TELEGRAM_BOT_TOKEN');
+        return { skipped: true, reason: 'سرویس تلگرام پیکربندی نشده است.' };
+    }
+    if (!env || !env.GEMINI_API_KEY) {
+        logMissingConfig('GEMINI_API_KEY');
+        return { skipped: true, reason: 'سرویس هوش مصنوعی پیکربندی نشده است.' };
+    }
+
     if (env.DB) await ensureD1(env.DB);
 
     // 0. Distributed Atomic Lock: Ensure only ONE worker executes news dispatch at any instant
@@ -343,19 +364,9 @@ Content: ${targetItem.desc}
             caption = caption.replace(/\b2023\b|۲۰۲۳/g, String(currentYear));
         }
 
-        const token = (env && env.TELEGRAM_BOT_TOKEN) || TELEGRAM_BOT_TOKEN;
-
-        const replyMarkup = {
-            inline_keyboard: [
-                [
-                    { text: '🍿 تماشای آنلاین فیلم و سریال در موری‌فلیکس', url: 'https://mwri.app' }
-                ]
-            ]
-        };
-
         let tgRes;
         if (targetItem.imageUrl) {
-            tgRes = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+            tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -442,13 +453,19 @@ function isJunkCinemaItem(item) {
  * - Strictly filters out junk, ads, and video games
  * - Sorts descending by IMDb rating and release year
  */
-export async function fetchTop250MovieCatalog() {
+export async function fetchTop250MovieCatalog(env) {
     const catalogMap = new Map();
+    const apiBase = env && env.UPSTREAM_API_BASE;
+    const apiKey = env && env.UPSTREAM_API_KEY;
+    if (!apiBase || !apiKey) {
+        logMissingConfig(!apiBase ? 'UPSTREAM_API_BASE' : 'UPSTREAM_API_KEY');
+        return [];
+    }
 
     // 1. Fetch all 6 pages of Genre 32
     const genrePages = [0, 1, 2, 3, 4, 5];
     const genreResponses = await Promise.allSettled(
-        genrePages.map(p => fetch(`${API_BASE}movie/by/filtres/32/imdb/${p}/${API_KEY}/`, {
+        genrePages.map(p => fetch(`${apiBase}movie/by/filtres/32/imdb/${p}/${apiKey}/`, {
             headers: { 'User-Agent': 'MwriFlix-Bot/1.0' }
         }))
     );
@@ -471,7 +488,7 @@ export async function fetchTop250MovieCatalog() {
     // 2. Supplement with highest-rated cinema films from filtres/0/imdb (0..6)
     const generalPages = [0, 1, 2, 3, 4, 5, 6];
     const generalResponses = await Promise.allSettled(
-        generalPages.map(p => fetch(`${API_BASE}movie/by/filtres/0/imdb/${p}/${API_KEY}/`, {
+        generalPages.map(p => fetch(`${apiBase}movie/by/filtres/0/imdb/${p}/${apiKey}/`, {
             headers: { 'User-Agent': 'MwriFlix-Bot/1.0' }
         }))
     );
@@ -515,6 +532,14 @@ export async function fetchTop250MovieCatalog() {
 }
 
 export async function sendCuratedItemToTelegram(env, type = 'movie', targetId = null) {
+    const apiBase = env && env.UPSTREAM_API_BASE;
+    const apiKey = env && env.UPSTREAM_API_KEY;
+    const botToken = env && env.TELEGRAM_BOT_TOKEN;
+    if (!apiBase || !apiKey || !botToken) {
+        logMissingConfig(!apiBase ? 'UPSTREAM_API_BASE' : (!apiKey ? 'UPSTREAM_API_KEY' : 'TELEGRAM_BOT_TOKEN'));
+        return { skipped: true, reason: 'سرویس محتوای بالادست یا تلگرام پیکربندی نشده است.' };
+    }
+
     if (env.DB) await ensureD1(env.DB);
 
     // 1. Fetch ALL previously posted IDs and Titles from DB (both posts & slots) to guarantee ZERO duplicate posts
@@ -557,7 +582,7 @@ export async function sendCuratedItemToTelegram(env, type = 'movie', targetId = 
         if (targetId) {
             // Target movie requested explicitly by ID
             try {
-                const targetRes = await fetch(`${API_BASE}movie/${targetId}/${API_KEY}/`, { headers: { 'User-Agent': 'MwriFlix-Bot/1.0' } });
+                const targetRes = await fetch(`${apiBase}movie/${targetId}/${apiKey}/`, { headers: { 'User-Agent': 'MwriFlix-Bot/1.0' } });
                 if (targetRes.ok) {
                     selectedItem = await targetRes.json();
                 }
@@ -566,7 +591,7 @@ export async function sendCuratedItemToTelegram(env, type = 'movie', targetId = 
 
         if (!selectedItem) {
             // Master IMDb Top 250 Sequential Picker
-            const top250Catalog = await fetchTop250MovieCatalog();
+            const top250Catalog = await fetchTop250MovieCatalog(env);
 
             for (let i = 0; i < top250Catalog.length; i++) {
                 const cand = top250Catalog[i];
@@ -591,7 +616,7 @@ export async function sendCuratedItemToTelegram(env, type = 'movie', targetId = 
         // Series Curation (Genre 27: Top Series & Genre 31: Updated Series)
         if (targetId) {
             try {
-                const targetRes = await fetch(`${API_BASE}serie/${targetId}/${API_KEY}/`, { headers: { 'User-Agent': 'MwriFlix-Bot/1.0' } });
+                const targetRes = await fetch(`${apiBase}serie/${targetId}/${apiKey}/`, { headers: { 'User-Agent': 'MwriFlix-Bot/1.0' } });
                 if (targetRes.ok) selectedItem = await targetRes.json();
             } catch(e) {}
         }
@@ -599,8 +624,8 @@ export async function sendCuratedItemToTelegram(env, type = 'movie', targetId = 
         if (!selectedItem) {
             const seriesPages = [0, 1, 2, 3];
             const responses = await Promise.allSettled([
-                ...seriesPages.map(p => fetch(`${API_BASE}serie/by/filtres/27/imdb/${p}/${API_KEY}/`, { headers: { 'User-Agent': 'MwriFlix-Bot/1.0' } })),
-                ...seriesPages.map(p => fetch(`${API_BASE}serie/by/filtres/31/created/${p}/${API_KEY}/`, { headers: { 'User-Agent': 'MwriFlix-Bot/1.0' } }))
+                ...seriesPages.map(p => fetch(`${apiBase}serie/by/filtres/27/imdb/${p}/${apiKey}/`, { headers: { 'User-Agent': 'MwriFlix-Bot/1.0' } })),
+                ...seriesPages.map(p => fetch(`${apiBase}serie/by/filtres/31/created/${p}/${apiKey}/`, { headers: { 'User-Agent': 'MwriFlix-Bot/1.0' } }))
             ]);
 
             const seriesItems = [];
@@ -719,8 +744,7 @@ ${!hasDubbing ? '- به هیچ عنوان کلمه «دوبله» در متن پ
         ]
     };
 
-    const token = (env && env.TELEGRAM_BOT_TOKEN) || TELEGRAM_BOT_TOKEN;
-    const tgRes = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+    const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

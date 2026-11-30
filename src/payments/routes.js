@@ -9,7 +9,19 @@
 import { jsonResponse } from '../utils/cors.js';
 import { getAuthUser } from '../auth/session.js';
 
-export const BITPAY_API_KEY = 'REDACTED_BITPAY_KEY';
+// BitPay gateway key is provisioned as a Worker secret (`wrangler secret put BITPAY_API_KEY`)
+// and is read from `env` only. This repository is public: never hardcode it again.
+let bitpayMissingLogged = false;
+
+function getBitpayApiKey(env) {
+    const key = env && env.BITPAY_API_KEY;
+    if (key) return key;
+    if (!bitpayMissingLogged) {
+        bitpayMissingLogged = true;
+        console.error('[payments] BITPAY_API_KEY is not configured; the payment gateway is disabled.');
+    }
+    return null;
+}
 
 export const SUBSCRIPTION_PLANS = {
     '1m': { id: '1m', title: 'اشتراک ۱ ماهه', months: 1, priceTomans: 80000 },
@@ -297,6 +309,11 @@ export async function handlePayRequest(request, env) {
             }, 200, request);
         }
 
+        const apiKey = getBitpayApiKey(env);
+        if (!apiKey) {
+            return jsonResponse({ error: 'درگاه پرداخت پیکربندی نشده است' }, 503, request);
+        }
+
         const amountRials = finalPriceTomans * 10;
         const factorId = `MF-${Date.now()}-${user.id}-${Math.floor(1000 + Math.random() * 9000)}`;
 
@@ -316,7 +333,6 @@ export async function handlePayRequest(request, env) {
             factorId
         ).run();
 
-        const apiKey = env.BITPAY_API_KEY || BITPAY_API_KEY;
         const redirectUrl = new URL('/api/pay/callback', request.url).toString();
 
         const postData = new URLSearchParams({
@@ -446,7 +462,11 @@ export async function handlePayCallback(request, env) {
         });
     }
 
-    const apiKey = env.BITPAY_API_KEY || BITPAY_API_KEY;
+    const apiKey = getBitpayApiKey(env);
+    if (!apiKey) {
+        return jsonResponse({ error: 'درگاه پرداخت پیکربندی نشده است' }, 503, request);
+    }
+
     const verifyForm = new URLSearchParams({
         api: apiKey,
         trans_id: String(transId),
