@@ -221,3 +221,302 @@ Since the WebView navigates to the remote origin, `www/` no longer needs to
 contain the full site (index.html, css, images). Shipping only
 `native-bridge.js` in `webDir` would cut a few hundred KB from every APK. Not
 done here to keep this fix reviewable; `sync-web.mjs` is unchanged.
+
+## sec-secrets
+
+Owner: `sec-secrets`. Scope: `src/payments/routes.js`, `src/telegram/index.js`,
+`src/proxy/mediaAggregator.js`, `src/auth/routes.js`, `SECURITY.md`,
+`tools/scan-secrets.mjs`. **Not touched here: `src/proxy/routes.js`,
+`src/utils/**`** (owned by `sec-guard` per the lead).
+
+Secrets are now read from Worker `env` only (set with `wrangler secret put`), with
+no constant fallback: `BITPAY_API_KEY`, `TMDB_API_KEY`, `TELEGRAM_BOT_TOKEN`,
+`GEMINI_API_KEY`, `UPSTREAM_API_KEY`, `UPSTREAM_API_BASE`, `RESEND_API_KEY`.
+Rotation table and pre-public checklist: `SECURITY.md`.
+
+**Status (verified by `sec-secrets` after `sec-guard`'s rewrite): items 1–4 below
+have all landed and `node tools/scan-secrets.mjs` is clean (exit 0).** The items are
+kept as the coordination record of what changed where.
+
+### 1. RESOLVED — remove the upstream host/key constants (`src/proxy/routes.js`)
+
+Verified: the two globals are gone; the branch now reads
+`env.UPSTREAM_API_BASE` / `env.UPSTREAM_API_KEY` and returns the Persian 503 when
+either is missing; the image-proxy `Referer` literal is derived from
+`UPSTREAM_API_BASE` (or omitted) instead of the hardcoded host.
+
+Lines 15–16 were a leaked, load-bearing credential pair (a hardcoded upstream
+API base URL and its API key). Their values are deliberately **not repeated here**
+and must not be copied into any doc, test, ticket or log. If the exact original
+lines are needed for the diff, find them locally with
+`git log --oneline -- src/proxy/routes.js` (the removal commit is titled
+*security: stop publishing backend source at the site root*); do not paste the
+values anywhere. Replace the globals with env-only reads.
+
+`handleProxyRoute(request, env, ctx)` **already receives `env`** (called from
+`_worker.js` line 66 as `handleProxyRoute(request, env, ctx)`), so no signature
+change and no `_worker.js` edit are needed — only the body uses shown below.
+
+a) Delete the two `const` lines (15–16) entirely.
+
+b) Inside the `if (url.pathname.startsWith('/api/proxy'))` branch, right after the
+`endpoint` presence check (currently around line 30–35), add:
+
+```js
+            // Upstream content provider — env only, fail closed, never the hardcoded host.
+            const upstreamApiBase = env && env.UPSTREAM_API_BASE;
+            const upstreamApiKey = env && env.UPSTREAM_API_KEY;
+            if (!upstreamApiBase || !upstreamApiKey) {
+                return new Response(JSON.stringify({ error: 'سرویس محتوای بالادست پیکربندی نشده است.' }), {
+                    status: 503,
+                    headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+                });
+            }
+```
+
+c) Replace the target construction (currently around lines 40–45) with:
+
+```js
+            let targetUrl = `${upstreamApiBase}${cleanPath}`;
+            if (!targetUrl.includes(upstreamApiKey)) {
+                targetUrl = `${targetUrl}/${upstreamApiKey}/`;
+            } else if (!targetUrl.endsWith('/')) {
+                targetUrl = `${targetUrl}/`;
+            }
+```
+
+Only the `/api/proxy` branch needs the 503 guard; streaming/image/subtitle routes
+must keep working without the upstream key.
+
+### 2. RESOLVED — `fetchTmdbBackdrop` signature (`src/proxy/routes.js:226`)
+
+Verified: the call site now passes env first (`fetchTmdbBackdrop(env, rawTitle,
+year, type)`); the function returns `{ backdrop: null }` when `TMDB_API_KEY` is
+missing.
+
+`fetchTmdbBackdrop` now takes `env` first (env-only `TMDB_API_KEY`, returns
+`{ backdrop: null }` when missing). At the call site (around line 226) change:
+
+```js
+const data = await fetchTmdbBackdrop(rawTitle, year, type);
+```
+
+to:
+
+```js
+const data = await fetchTmdbBackdrop(env, rawTitle, year, type);
+```
+
+`env` is already in scope there (`handleProxyRoute(request, env, ctx)`), so this
+is a one-argument edit; no caller outside `src/proxy/routes.js` calls it.
+
+### 3. RESOLVED — SMS.ir key fallback (`src/utils/notifications.js:101`)
+
+Verified: the SMS.ir key now comes from `env.SMSIR_API_KEY` only (the hardcoded
+fallback is gone). The lead sets `SMSIR_API_KEY` as a Worker secret; the value
+must be rotated (see `SECURITY.md` §3).
+
+That file is out of `sec-secrets` scope. The line
+
+```js
+const smsirKey = env.SMSIR_API_KEY || '…hardcoded SMS.ir token…';
+```
+
+is a live credential (leaked in git history, 1 commit) and must become:
+
+```js
+const smsirKey = env.SMSIR_API_KEY;
+```
+
+No other change in `sendSmsOtp` is needed; missing `SMSIR_API_KEY` already falls
+through to Kavenegar/IPPanel or the Persian failure path. The lead is setting
+`SMSIR_API_KEY` as a Worker secret; the value must be rotated (see `SECURITY.md`
+§3).
+
+### 4. RESOLVED — OTP logged when no SMS provider is configured
+
+Verified: the OTP code is no longer logged; the no-provider path now logs only a
+Persian, value-free configuration error.
+
+`src/utils/notifications.js` (~line 198) logs the OTP code itself when no
+provider key is set (`[SMS Gateway Pending API Key] Code for …`). Before the repo
+goes public, mask it (e.g. log only the last two digits or drop the code). Out of
+`sec-secrets` scope.
+
+### Verification
+
+After 1–3 land: `node tools/scan-secrets.mjs` must print `clean` and exit 0
+(the scanner scans `src/proxy/routes.js` and `src/utils/**` too), and
+`/api/proxy?endpoint=movie/123` must return 503, not fetch the upstream host,
+when `UPSTREAM_API_BASE`/`UPSTREAM_API_KEY` are unset.
+
+## sec-guard
+
+Owner: `sec-guard`. Scope: `src/utils/security.js`, `src/proxy/routes.js`,
+`src/utils/notifications.js`, `tools/test-guard.mjs` (new). This section is the
+record of the pre-public-release hardening; none of it needs a native/UI change.
+
+### 1. The curl/AI-scraper bypass is closed
+
+`isAuthorizedClientRequest` in `src/utils/helpers.js` returned `true` when a
+request had neither `Origin` nor `Referer` — which is exactly what curl,
+`python-requests` and AI agents send. Every one of them had a free pass to
+`/api/proxy`, `/api/stream` and `/api/extra-sources`.
+
+`src/utils/security.js` now exports the hardened guard used by the proxy routes:
+
+* accepted: `Sec-Fetch-Site: same-origin | none`, or `Origin`/`Referer` on
+  `mwri.app`, `*.mwri.app`, `*.workers.dev`, `localhost`, `127.0.0.1`;
+* rejected: everything else (no bypass for missing headers).
+
+`Sec-Fetch-Site` is client-controlled and forgeable; it is a browser
+convenience, not the security boundary. The data protections are the endpoint
+whitelist, the session/admin checks and the per-IP rate limits below.
+
+Escape hatch for trusted automation: `X-Mwri-Client` must equal
+`HMAC_SHA256(CLIENT_SIGNING_KEY, "mwri-client" + floor(Date.now()/86400000))`
+(daily UTC bucket, hex). It is only honoured by
+`isAuthorizedClientRequestWithEnv(request, env)` and only when the optional
+`CLIENT_SIGNING_KEY` secret is bound; otherwise the header is ignored and the
+request falls back to the origin check (fail closed, nothing logged to clients).
+No change breaks the site or the app: the Android shell loads the remote
+`https://mwri.app` origin, so it sends `Origin`/`Referer: https://mwri.app` and
+`Sec-Fetch-Site: same-origin` (see §shellfix above).
+
+### 2. `/api/proxy` only forwards known upstream shapes
+
+`validateProxyEndpoint()` accepts exactly what `js/api.js` requests, with an
+optional `?count=<n>` (≤ 200 chars overall, `..`, `//`, `\`, NUL and encoded
+traversal rejected):
+
+    movie/by/filtres/<genre>/<order>[/<offset>]
+    serie/by/filtres/<genre>/<order>[/<offset>]
+    season/by/serie/<id>
+    genre[/<segment>]            (the site calls genre/all)
+    search/<query>               (decoded query 1–80 chars)
+    movie/<id>
+    serie/<id>
+
+Anything else is answered 400 with a generic Persian message that never echoes
+the rejected value. Upstream credentials come from `UPSTREAM_API_BASE` /
+`UPSTREAM_API_KEY`; when either is unset the route returns 503 and never falls
+back to a hardcoded host or key (see §sec-secrets).
+
+### 3. Route auth matrix
+
+| route | guard | session | other |
+|---|---|---|---|
+| `/api/proxy` | hardened guard (env-aware) | no (catalog stays browsable) | endpoint whitelist, rate limit 120/min/IP |
+| `/api/stream` | hardened guard | **any logged-in user**, else 401 | rate limit 30/min/IP |
+| `/api/extra-sources` | — | **any logged-in user**, else 401 | rate limit 10/min/IP, cache after auth |
+| `/api/probe` | — | **admin only**, else 403 | endpoint is inert (see §4) |
+| `/img`, `/sub-proxy`, `/tmdb-backdrop`, `/enamad-logo` | unchanged | — | — |
+
+Verified legitimate flows (no `STRICT_CLIENT_GUARD` flag needed — all of them
+were checked in code, not assumed):
+
+* The site player sends `?token=<session>` (`js/player.js:563-566`), which
+  `getSessionToken()` accepts **only** on `/api/stream`; the login response also
+  sets the HttpOnly `token` cookie, so a same-origin `<video>` request is
+  authenticated either way. Bearer/cookie paths are untouched.
+* `checkSubscriptionAccess()` in `js/app.js` already forces login (+ active
+  subscription) before the player or a download opens, so no UI flow loses
+  playback.
+* `/api/extra-sources` is fetched from the details page for anonymous visitors
+  too; they now receive 401, `js/api.js` catches it and returns empty arrays, so
+  the details page still renders (upstream qualities from `/api/proxy` remain).
+  The F2M `.mkv`/`.mp4` list — the VIP-ish asset — is no longer anonymisable.
+* Range/HEAD handling and the outbound `Referer` fallback for `/api/stream` are
+  unchanged.
+
+Old/third-party players that hardcoded `/api/stream?url=…` URLs now get 401;
+that is the intended effect (they were the free-video vector), not a regression
+of a site flow.
+
+### 4. Admin-only `/api/probe` — currently unreachable, by design
+
+There is **no** `/api/probe` handler in this codebase and `_worker.js` does not
+route that path (checked with grep + `git log -S'/api/probe'`: only
+`NATIVE-CONTRACT.md` mentions it). The admin gate was still added in
+`handleProxyRoute` so that if a probe is ever (re)introduced it cannot be reached
+by anonymous visitors; for admins it answers 404 "not available". If the probe
+is wanted, `_worker.js` (lead-owned) must add the path to the proxy dispatch and
+its handler must stay admin-only.
+
+### 5. Per-IP rate limits (best effort)
+
+Enforced in `src/proxy/routes.js`, keyed by `CF-Connecting-IP` (the same
+`getClientIp()` the D1 brute-force limiter uses). Defaults: proxy 120/min,
+stream 30/min, extra-sources 10/min. Override per environment with
+`RATE_LIMIT_PROXY_PER_MIN`, `RATE_LIMIT_STREAM_PER_MIN`,
+`RATE_LIMIT_EXTRA_SOURCES_PER_MIN` (`0` disables a bucket).
+
+The D1 `rate_limits` table is intentionally **not** used for per-request
+counting: one D1 write per proxy request would burn the free-plan 100k
+writes/day with a single scraper and take the site down. The counter lives in an
+in-isolate `Map` plus a `caches.default` bucket shared inside a PoP. Isolates
+are short-lived and cache eviction is not a lock, so this is a speed-bump; a
+distributed attacker can exceed it. It still stops trivial enumeration loops.
+
+### 6. Error bodies
+
+No route echoes upstream URLs, hostnames, `err.message` or stack traces any
+more; failures return generic Persian messages (`/api/proxy` 502,
+`/api/stream` 502, `/api/extra-sources` keeps its empty-array JSON shape,
+`/api/probe` generic 403/404).
+
+### 7. Blocking follow-ups for the lead (outside my scope)
+
+1. `src/utils/helpers.js:84` still exports the old `isAuthorizedClientRequest`
+   with the "no Origin && no Referer ⇒ true" bypass. **No route imports that
+   function any more** (`src/proxy/routes.js` imports the hardened one from
+   `security.js`), but in a public repo it is a loaded gun — delete it before the
+   repo goes public. The file itself stays imported for the two URL allowlist
+   helpers (`isAllowedStreamUrl`, `isAllowedImageUrl`) and by
+   `mediaAggregator.js` (`cleanTitleForSearch`, `parseF2MQuality`); only the dead
+   guard should go. The same file keeps the upstream content hostname in
+   `allowedMediaDomains`/`allowedImageDomains` (`helpers.js:154,204`) — a
+   validation allowlist, not a credential, but it re-publishes the content host;
+   consider moving that list to configuration.
+2. `/api/probe`: decide remove-from-docs vs. implement admin-only; the guard is
+   in place either way (§4).
+3. `js/api.js` `getExtraSources()` sends no `Authorization` header (it relies on
+   the login cookie). That works, but users who clear cookies while keeping the
+   `mwri_d1_session_token` localStorage value see 401 → empty extra sources.
+   Sending `Authorization: Bearer` there would make it resilient (frontend
+   change, out of my scope).
+4. `app/docs/NATIVE-CONTRACT.md` §1/§2 still describes `/api/probe` as a live
+   guarded endpoint and the old "no Origin at all" allowance; stale after this
+   change (owned by `app-release`).
+5. Frontend (list-only, owner `app-shell`/frontend): `js/app.js:105` (and the
+   bundled `js/app.min.js`, function `getProxiedImageUrl`) still contains the
+   upstream content hostname as a string literal. It is a hostname, not a
+   credential, and the same host is already visible in every poster URL in the
+   browser, but if the goal is "the content DB host is not published in the
+   repo" it belongs on the list. `js/api.js`/`api.min.js` contain no host string
+   (re-checked by `sec-secrets`).
+
+### 8. Secrets / configuration
+
+Already required (lead is setting them): `UPSTREAM_API_BASE`,
+`UPSTREAM_API_KEY`, `SMSIR_API_KEY`, `RESEND_API_KEY`.
+Optional new secret for the escape hatch: `CLIENT_SIGNING_KEY`.
+
+    wrangler secret put CLIENT_SIGNING_KEY   # optional; enables X-Mwri-Client HMAC
+
+`UPSTREAM_API_BASE` must be an `https:` URL including the API path, e.g.
+`https://<content-host>/api/`; a malformed or private-host value fails closed
+with 503 instead of being fetched.
+
+`src/utils/notifications.js` was also folded in: the hardcoded SMS.ir key
+fallback is gone (`env.SMSIR_API_KEY` only, rotate the leaked value) and the
+no-provider path no longer logs or returns the OTP — it throws a generic Persian
+error instead.
+
+### Verification
+
+`node tools/test-guard.mjs` — 33/33 PASS, exit 0. It proves curl rejection,
+same-origin acceptance, HMAC behaviour, the endpoint whitelist (valid + traversal
++ unknown shapes), 403/401/400/503/429 route behaviour, the logged-in
+`?token=` player flow, HEAD, and that upstream failures leak nothing.
+

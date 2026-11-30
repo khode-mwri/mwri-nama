@@ -172,3 +172,263 @@ export function sanitizeCommentInput(rawText, maxLength = 1000) {
     }
     return escapeHtml(clean);
 }
+
+/* ===========================================================================
+ * Client Authorisation Guard & Upstream Endpoint Whitelist
+ * ---------------------------------------------------------------------------
+ * Threat model (pre-public-repo hardening): the site URL gets pasted into AI
+ * agents / scrapers, which then curl the public API. The legacy
+ * `isAuthorizedClientRequest` in src/utils/helpers.js returned `true` whenever
+ * BOTH the Origin and the Referer header were absent — which is exactly what
+ * curl, python-requests and most AI agents send — so every one of them got a
+ * free pass to /api/proxy, /api/stream and /api/extra-sources.
+ *
+ * The hardened guard below has no such bypass:
+ *   accepted  ⇐  `Sec-Fetch-Site: same-origin | none`     (browser metadata)
+ *   accepted  ⇐  Origin/Referer host is trusted           (mwri.app,
+ *                                                          *.mwri.app,
+ *                                                          *.workers.dev,
+ *                                                          localhost, 127.0.0.1)
+ *   accepted  ⇐  `X-Mwri-Client` HMAC, only through
+ *                `isAuthorizedClientRequestWithEnv()` and only when the Worker
+ *                has a CLIENT_SIGNING_KEY secret bound (see below).
+ *   rejected  ⇐  everything else.
+ *
+ * Stated openly: `Sec-Fetch-Site` is client-controlled and a determined
+ * attacker can forge it, so it is a convenience check for real browsers, not a
+ * security boundary. The controls that actually protect data are
+ * `validateProxyEndpoint()` (only known upstream path shapes), the session /
+ * admin checks and the per-IP rate limits enforced in src/proxy/routes.js.
+ * =========================================================================== */
+
+/** Hostnames whose Origin/Referer the site trusts. Keep in sync with the app's origin. */
+const TRUSTED_CLIENT_HOSTS = ['mwri.app', 'localhost', '127.0.0.1'];
+
+/** Maximum length of an upstream `/api/proxy?endpoint=` value (defence in depth). */
+const PROXY_ENDPOINT_MAX_LENGTH = 200;
+
+/** Client escape-hatch header / HMAC context. See isAuthorizedClientRequestWithEnv(). */
+const CLIENT_ESCAPE_HATCH_HEADER = 'X-Mwri-Client';
+const CLIENT_ESCAPE_HATCH_CONTEXT = 'mwri-client';
+
+/**
+ * True when `urlStr` parses as an http(s) URL whose host is one of the trusted
+ * client origins. This is the same trusted set the legacy helper used, minus
+ * the "no Origin and no Referer" bypass.
+ */
+export function isTrustedClientOrigin(urlStr) {
+    if (typeof urlStr !== 'string') return false;
+    if (urlStr.length === 0 || urlStr.length > 2048) return false;
+    try {
+        const parsed = new URL(urlStr);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+        const hostname = parsed.hostname.toLowerCase();
+        if (TRUSTED_CLIENT_HOSTS.includes(hostname)) return true;
+        if (hostname.endsWith('.mwri.app')) return true;
+        if (hostname.endsWith('.workers.dev')) return true;
+        return false;
+    } catch (e) {
+        return false;
+    }
+}
+
+/**
+ * True when the browser's Fetch Metadata says the request came from this same
+ * origin (sub-resource, e.g. the player fetching /api/stream) or from a
+ * user-initiated navigation (`none`, e.g. opening a media URL directly).
+ */
+function hasSameOriginFetchMetadata(request) {
+    try {
+        const site = request.headers.get('Sec-Fetch-Site');
+        return site === 'same-origin' || site === 'none';
+    } catch (e) {
+        return false;
+    }
+}
+
+/**
+ * Hardened client guard (synchronous, no secrets). Replaces the old helper for
+ * every security-sensitive route: a request with no Origin, no Referer and no
+ * `Sec-Fetch-Site` header — i.e. curl / an AI scraper — is REJECTED.
+ */
+export function isAuthorizedClientRequest(request) {
+    if (!request || typeof request.headers?.get !== 'function') return false;
+
+    if (hasSameOriginFetchMetadata(request)) return true;
+
+    try {
+        const referer = request.headers.get('Referer');
+        if (referer && isTrustedClientOrigin(referer)) return true;
+
+        const origin = request.headers.get('Origin');
+        if (origin && isTrustedClientOrigin(origin)) return true;
+    } catch (e) {
+        return false;
+    }
+
+    return false;
+}
+
+/** Hex-encode a byte buffer (lowercase, no separators). */
+function bytesToHex(buffer) {
+    let out = '';
+    const bytes = new Uint8Array(buffer);
+    for (let i = 0; i < bytes.length; i++) {
+        out += bytes[i].toString(16).padStart(2, '0');
+    }
+    return out;
+}
+
+/**
+ * The daily message that `X-Mwri-Client` signs:
+ *   HMAC_SHA256(secret, "mwri-client" + floor(Date.now() / 86400000))
+ * Exported so tooling/tests can reproduce it without guessing the format.
+ */
+export function clientEscapeHatchMessage(nowMs = Date.now()) {
+    return CLIENT_ESCAPE_HATCH_CONTEXT + Math.floor(Number(nowMs) / 86400000);
+}
+
+async function hmacSha256Hex(secret, message) {
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+        'raw',
+        encoder.encode(secret),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign']
+    );
+    const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(message));
+    return bytesToHex(signature);
+}
+
+/**
+ * Async guard used by the proxy routes because it can consult Worker secrets.
+ *
+ * Escape hatch: a trusted automated client (e.g. an uptime probe or the native
+ * shell) may present
+ *     X-Mwri-Client: HMAC_SHA256(CLIENT_SIGNING_KEY, "mwri-client" + floor(Date.now()/86400000))
+ * This path exists ONLY when `env.CLIENT_SIGNING_KEY` is bound; when the secret
+ * is unset the header is ignored, no secret is invented, and the request falls
+ * back to the plain origin check (fail closed). Nothing is ever logged to the
+ * client. The HMAC is not accepted by the synchronous `isAuthorizedClientRequest`
+ * because that function has no access to `env`.
+ */
+export async function isAuthorizedClientRequestWithEnv(request, env) {
+    if (!request || typeof request.headers?.get !== 'function') return false;
+
+    const secret = env && typeof env.CLIENT_SIGNING_KEY === 'string'
+        ? env.CLIENT_SIGNING_KEY.trim()
+        : '';
+
+    if (secret) {
+        try {
+            const provided = request.headers.get(CLIENT_ESCAPE_HATCH_HEADER);
+            if (provided && /^[a-f0-9]{64}$/i.test(provided.trim())) {
+                const expected = await hmacSha256Hex(secret, clientEscapeHatchMessage());
+                if (timingSafeEqualStr(provided.trim().toLowerCase(), expected)) {
+                    return true;
+                }
+            }
+        } catch (e) {
+            // Fall through to the normal origin check; never surface details.
+        }
+    }
+
+    return isAuthorizedClientRequest(request);
+}
+
+/*
+ * Upstream endpoint whitelist for /api/proxy.
+ *
+ * The accepted shapes are NOT guesses: they are exactly what the frontend in
+ * js/api.js requests today —
+ *   movie/by/filtres/<genreId>/<order>/<offset>   (getLatestMovies, getTop250,
+ *   serie/by/filtres/<genreId>/<order>/<offset>    getEditorPicks, getByGenre)
+ *   season/by/serie/<serieId>                     (getSerieSeasons)
+ *   genre/all                                     (getAllGenres)
+ *   search/<query>                                (search)
+ * plus the item-detail shapes movie/<id> and serie/<id>. Anything else — free
+ * form upstream paths, admin endpoints, `../`, `//`, encoded traversal — is a
+ * scraping attempt and must be rejected (the route answers 400).
+ */
+const PROXY_PATH_PATTERNS = [
+    /^movie\/by\/filtres\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+(?:\/[0-9]+)?$/,
+    /^serie\/by\/filtres\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+(?:\/[0-9]+)?$/,
+    /^movie\/[0-9]+$/,
+    /^serie\/[0-9]+$/,
+    /^season\/by\/serie\/[0-9]+$/,
+    /^genres?(?:\/[A-Za-z0-9_-]{1,40})?$/
+];
+
+/** Only `count=<n>` may be forwarded; the frontend needs nothing else. */
+const PROXY_QUERY_PART_PATTERN = /^count=[0-9]{1,3}$/;
+
+/**
+ * Validate an `/api/proxy?endpoint=` value.
+ *
+ * Accepts an optional `?count=<n>` suffix (that is how js/api.js sends the page
+ * size). Rejects: non-strings, empty values, values longer than 200 chars,
+ * literal or percent-encoded `..`, `//`, backslashes, NULs, unknown path shapes
+ * and unknown query parameters.
+ *
+ * Returns boolean; callers answer 400 without echoing the value back.
+ */
+export function validateProxyEndpoint(endpoint) {
+    if (typeof endpoint !== 'string') return false;
+    const value = endpoint.trim();
+    if (value.length === 0 || value.length > PROXY_ENDPOINT_MAX_LENGTH) return false;
+    if (value.includes('..') || value.includes('//') || value.includes('\\') || value.includes('\0')) {
+        return false;
+    }
+
+    const queryIndex = value.indexOf('?');
+    const rawPath = queryIndex === -1 ? value : value.slice(0, queryIndex);
+    const rawQuery = queryIndex === -1 ? '' : value.slice(queryIndex + 1);
+
+    if (rawPath.length === 0) return false;
+    if (rawPath.startsWith('/') || rawPath.endsWith('/')) return false;
+
+    if (queryIndex !== -1) {
+        if (!rawQuery) return false;
+        const parts = rawQuery.split('&');
+        if (parts.length > 3) return false;
+        for (const part of parts) {
+            if (!PROXY_QUERY_PART_PATTERN.test(part)) return false;
+        }
+    }
+
+    // Decode once more so `%2e%2e%2f` / `%5c` style traversal cannot slip past
+    // the literal checks above. `search/<query>` is URL-encoded twice upstream
+    // (encodeURIComponent inside js/api.js, then again in buildProxyUrl), so a
+    // legitimate title may contain %20/%2F — only traversal markers matter.
+    let decodedPath;
+    try {
+        decodedPath = decodeURIComponent(rawPath);
+    } catch (e) {
+        return false;
+    }
+    if (decodedPath.includes('..') || decodedPath.includes('//') || decodedPath.includes('\\') || decodedPath.includes('\0')) {
+        return false;
+    }
+    // `search/<query>` is opaque user text, so an encoded slash/dot there is
+    // harmless data; every other path must not carry encoded separators.
+    if (!rawPath.startsWith('search/') && /%2e|%2f|%5c|%00/i.test(rawPath)) {
+        return false;
+    }
+
+    // Search is the only shape that carries user text, so cap the decoded query.
+    if (rawPath.startsWith('search/')) {
+        const rawQueryText = rawPath.slice('search/'.length);
+        let decodedQuery;
+        try {
+            decodedQuery = decodeURIComponent(rawQueryText);
+        } catch (e) {
+            return false;
+        }
+        if (decodedQuery.length < 1 || decodedQuery.length > 80) return false;
+        if (!/^search\/[^/]+$/.test(rawPath)) return false;
+        return true;
+    }
+
+    return PROXY_PATH_PATTERNS.some(pattern => pattern.test(rawPath));
+}

@@ -79,41 +79,12 @@ export function parseF2MQuality(url) {
 }
 
 /**
- * Verify client request legitimacy to prevent malicious stream hotlinking
+ * NOTE: the client-request guard used to live here and returned `true` whenever
+ * the request carried neither an Origin nor a Referer, which let any curl/scraper
+ * through. It now lives in src/utils/security.js as
+ * `isAuthorizedClientRequest` / `isAuthorizedClientRequestWithEnv` (no bypass).
+ * Do not reintroduce it here: src/proxy/routes.js imports the hardened version.
  */
-export function isAuthorizedClientRequest(request) {
-    const referer = request.headers.get('Referer');
-    const origin = request.headers.get('Origin');
-    const secFetchSite = request.headers.get('Sec-Fetch-Site');
-
-    if (secFetchSite === 'same-origin' || secFetchSite === 'none') {
-        return true;
-    }
-
-    const isDomainAllowed = (urlStr) => {
-        if (!urlStr) return false;
-        try {
-            const parsed = new URL(urlStr);
-            return (
-                parsed.hostname === 'mwri.app' ||
-                parsed.hostname.endsWith('.mwri.app') ||
-                parsed.hostname.endsWith('.workers.dev') ||
-                parsed.hostname === 'localhost' ||
-                parsed.hostname === '127.0.0.1'
-            );
-        } catch (e) {
-            return false;
-        }
-    };
-
-    if (referer && isDomainAllowed(referer)) return true;
-    if (origin && isDomainAllowed(origin)) return true;
-
-    // Direct browser media requests with no referer are allowed for native video controls
-    if (!referer && !origin) return true;
-
-    return false;
-}
 
 /**
  * Validate media stream URL (SSRF prevention and domain whitelist)

@@ -98,7 +98,10 @@ export async function sendResendOtpEmail(apiKey, toEmail, code, customSubject = 
  * Send OTP SMS with fallback providers
  */
 export async function sendSmsOtp(env, phone, code) {
-    const smsirKey = env.SMSIR_API_KEY || 'REDACTED_SMSIR_KEY';
+    // Never fall back to a hardcoded credential: the key comes from the Worker
+    // secret SMSIR_API_KEY only (the old literal is leaked in the public git
+    // history and must be rotated). Bind it with `wrangler secret put`.
+    const smsirKey = env && env.SMSIR_API_KEY;
     const templateId = parseInt(env.SMSIR_TEMPLATE_ID || '255540');
     const kavenegarKey = env.KAVENEGAR_API_KEY;
     const ippanelKey = env.IPPANEL_API_KEY || env.FARAZSMS_API_KEY;
@@ -195,6 +198,9 @@ export async function sendSmsOtp(env, phone, code) {
         }
     }
 
-    console.log(`[SMS Gateway Pending API Key] Code for ${phone}: ${code}`);
-    return { success: true, provider: 'pending_api_key', code };
+    // Fail closed: no SMS provider is configured. Never log the OTP and never
+    // echo it back to the client (both used to happen here), and never pretend
+    // the message was delivered.
+    console.error('سرویس ارسال پیامک پیکربندی نشده است: هیچ کلید API برای ارائه‌دهنده پیامک روی این Worker تعریف نشده.');
+    throw new Error('سرویس ارسال پیامک در حال حاضر در دسترس نیست. لطفاً بعداً تلاش کنید.');
 }

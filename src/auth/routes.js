@@ -124,7 +124,7 @@ export async function handleSendOtp(request, env) {
                 "INSERT INTO email_verifications (email, code, expires_at) VALUES (?, ?, datetime('now', '+10 minutes'))"
             ).bind(cleanEmail, otpCode).run();
 
-            const resendApiKey = env.RESEND_API_KEY || 'REDACTED_RESEND_KEY';
+            const resendApiKey = env.RESEND_API_KEY;
             await sendResendOtpEmail(resendApiKey, cleanEmail, otpCode);
 
             return jsonResponse({
@@ -631,7 +631,7 @@ export async function handleResetPasswordSendCode(request, env) {
             "INSERT INTO password_resets (email, code, expires_at) VALUES (?, ?, datetime('now', '+10 minutes'))"
         ).bind(userEmail, resetCode).run();
 
-        const resendApiKey = env.RESEND_API_KEY || 'REDACTED_RESEND_KEY';
+        const resendApiKey = env.RESEND_API_KEY;
         await sendResendOtpEmail(
             resendApiKey,
             userEmail,
@@ -949,7 +949,7 @@ export async function handleLinkSendOtp(request, env) {
                 "INSERT INTO email_verifications (email, code, expires_at) VALUES (?, ?, datetime('now', '+10 minutes'))"
             ).bind(cleanEmail, otpCode).run();
 
-            const resendApiKey = env.RESEND_API_KEY || 'REDACTED_RESEND_KEY';
+            const resendApiKey = env.RESEND_API_KEY;
             await sendResendOtpEmail(resendApiKey, cleanEmail, otpCode);
 
             return jsonResponse({
