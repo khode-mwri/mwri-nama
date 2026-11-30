@@ -486,6 +486,8 @@ jobs:
           {
             echo "### MwriFlix ${TAG}"
             echo ""
+            echo "> ⚠️ **نسخهٔ بتا (Pre-release)** — برای تست عمومی است، نه انتشار نهایی. اگر باگ دیدی گزارش بده تا در بتای بعدی رفع شود."
+            echo ""
             echo "| file | architecture | size | SHA-256 |"
             echo "| --- | --- | --- | --- |"
             for apk in "${apks[@]}"; do
@@ -510,12 +512,19 @@ jobs:
             echo "**Which file?** Use \`v8\` unless the phone is old or the install fails, then try \`v7\`; \`universal\` always works but is the largest."
           } > release-notes.md
 
-          # Tags containing a dash (v1.2.0-beta.1) are published as prereleases.
-          prerelease_args=()
+          # Pre-release policy (decided by the project owner, 2026-11-30):
+          # EVERY published build is a beta (GitHub Pre-release, never "latest")
+          # until the first bug-free stable build is ready. Stability is opt-in:
+          # only a tag containing "-stable" (or a dispatch with stable=true)
+          # publishes a normal latest release.
+          prerelease_args=(--prerelease --latest=false)
           case "$TAG" in
-            *-*)
-              prerelease_args=(--prerelease --latest=false)
-              echo "Tag ${TAG} contains '-' -> publishing as a prerelease."
+            *-stable*)
+              prerelease_args=()
+              echo "Tag ${TAG} contains '-stable' -> publishing as the LATEST stable release."
+              ;;
+            *)
+              echo "Tag ${TAG} -> publishing as a PRE-RELEASE (beta). Add '-stable' to the tag for a stable release."
               ;;
           esac
 
