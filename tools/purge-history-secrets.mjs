@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * Rewrites the whole git history, replacing leaked credential values with
  * placeholders, so the repository can be published safely.

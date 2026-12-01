@@ -2,6 +2,25 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!--
+      Certificate pinning for mwri.app is prepared but OFF.
+
+      The template lives in res/xml/network_security_config.xml and has no effect
+      until it is referenced here. It is left unreferenced on purpose: the pins
+      must be measured against the live certificate chain (see app/docs/PINS.md),
+      and a wrong pin makes the app unable to reach the site at all.
+
+      To enable, once the file holds real pins AND a backup pin:
+          android:networkSecurityConfig="@xml/network_security_config"
+      as an attribute of the <application> element below, then remove this
+      comment. Note that a network security config overrides
+      android:usesCleartextTraffic, which is why the template restates
+      cleartextTrafficPermitted="true" in its base-config.
+
+      This is NOT the anti-clone control: a repackaged clone can edit its own
+      APK and pins. Clones are refused server-side by the X-Mwri-App attestation
+      gate (mwri-core/src/utils/security.js).
+    -->
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

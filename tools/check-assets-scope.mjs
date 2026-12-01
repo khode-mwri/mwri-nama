@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * Asset-scope guard for the Cloudflare Workers `assets` binding.
  *
@@ -6,6 +9,13 @@
  * assets. Until 2026-11-30 that meant `https://mwri.app/src/payments/routes.js`
  * served the whole backend — including API keys — to anyone who asked, because
  * `.assetsignore` only listed a handful of files. AI scrapers harvested it.
+ *
+ * The backend (`src/`, `_worker.js`, `migrations/`) no longer lives in this
+ * repository: it is proprietary and private (khode-mwri/mwri-core, see README
+ * "Where is the backend?"). This guard stays anyway, for two reasons: a stray
+ * copy of the server code appearing here must fail the check instead of leaking,
+ * and the same guard runs inside the private deploy flow (mwri-core/deploy.sh)
+ * against the assembled deploy tree, where src/ does exist again.
  *
  * This script refuses to let that happen again: it reproduces the ignore rules,
  * computes the exact set of files that would be uploaded, and requires every one
@@ -37,6 +47,7 @@ const ALLOWED = [
   /^js\/(api|app|auth|comments|player|trailer)\.min\.js$/,
   /^js\/player-compat\.js$/,
   /^js\/free-access\.js$/, // temporary «رایگان تا ۳۰ دی» campaign (loaded by index.html, no secrets)
+  /^terms\.html$/, // public terms-of-use page (static, no secrets)
   /^LICENSE$/, // the GPL text is intentionally public here as well
   /^fonts\/[A-Za-z0-9._-]+\.woff2$/
 ];

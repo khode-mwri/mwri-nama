@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * One-off repair: restore index.html from the last good commit and re-apply the
  * asset-version bump + free-access tag, writing UTF-8 WITHOUT a BOM.

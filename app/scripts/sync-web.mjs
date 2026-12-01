@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * Copies the website bundle from the repo root into app/www (the Capacitor webDir),
  * then builds and injects the native bridge shims.
@@ -7,9 +10,14 @@
  *    backend/worker files that must never end up inside the APK;
  *  - it keeps the APK small (only minified JS ships).
  *
- * Bridge order matters: index.js defines window.MwriNative, the feature shims
- * attach to it, and the whole bundle is injected BEFORE js/api.min.js so that the
+ * Bridge order matters: index.js defines window.MwriNative, client.js patches
+ * window.fetch so the app attestation header (X-Mwri-App) is attached to the
+ * same-origin /api/* calls, the feature shims attach to MwriNative, and the
+ * whole bundle is injected BEFORE js/api.min.js so that the fetch patch, the
  * secure-token restore and the player patch land before the site code runs.
+ * (client.js must stay after index.js — it reads window.MwriNative /
+ * window.MwriNativeReady — and before secure.js, which does not care but keeps
+ * the pre-network patch as early as possible.)
  *
  * Run: npm run sync:web   (before `cap sync android`)
  */
@@ -51,7 +59,14 @@ const JS_KEEP = /(\.min\.js|^player-compat\.js|^free-access\.js)$/;
 const NEVER = [/\.map$/, /\.ts$/, /^_worker\.js$/, /\.sql$/];
 
 // Concatenation order of the native shims.
-const BRIDGE_ORDER = ['index.js', 'secure.js', 'player.js', 'download.js'];
+//   index.js   defines window.MwriNative + the readiness flag
+//   client.js  patches window.fetch (X-Mwri-App attestation header)
+//   secure.js  encrypted-token mirror / biometric gate
+//   player.js  /api/stream interception for the native player
+//   download.js download interception
+// Each file is an independent IIFE that no-ops when Capacitor is absent, so a
+// missing or reordered entry degrades the corresponding feature only.
+const BRIDGE_ORDER = ['index.js', 'client.js', 'secure.js', 'player.js', 'download.js'];
 
 const blocked = (name) => NEVER.some((re) => re.test(name));
 const kb = (n) => `${(n / 1024).toFixed(1)} KB`;

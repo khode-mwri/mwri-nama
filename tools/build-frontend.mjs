@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * Builds the minified frontend bundles from the readable sources.
  *

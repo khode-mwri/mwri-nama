@@ -61,7 +61,7 @@
         └───────────────┬────────────────────┘
                         ▼
           Cloudflare Worker «mwri-nama»
-          src/{auth,admin,payments,comments,proxy,telegram,db,utils}
+          src/ + _worker.js            ← mwri-core (private)
             │                                  │
       ┌─────▼─────┐                    ┌───────▼────────────┐
       │ D1 · ۱۷ جدول│                    │ میزبان محتوا       │
@@ -69,7 +69,7 @@
                                        └────────────────────┘
 ```
 
-Worker و لایهٔ asset از **همین یک ریپو** منتشر می‌شوند؛ فایل‌های سرور با `.assetsignore` از انتشار عمومی حذف می‌شوند.
+> **این ریپو فقط نیمهٔ عمومی است.** در زمان انتشار، Worker و لایهٔ asset در یک پوشه جمع می‌شوند، اما کد سرور (`src/`، `_worker.js`) **اختصاصی** است و در مخزن خصوصی `khode-mwri/mwri-core` نگه‌داری می‌شود — پایین‌تر: «بک‌اند کجاست؟». `.assetsignore` و `tools/check-assets-scope.mjs` همچنان تضمین می‌کنند از این ریپو چیزی جز فایل‌های سایت منتشر نشود.
 
 ## 🧰 پشتهٔ فناوری
 
@@ -87,30 +87,49 @@ Worker و لایهٔ asset از **همین یک ریپو** منتشر می‌ش�
 ├── index.html            اسکلت صفحه (SEO، RTL، مودال‌ها)
 ├── style.css             تم دارک، RTL
 ├── js/                   api · auth · app · player · player-compat · comments · trailer · free-access
-├── _worker.js            ورودی Worker (نقشهٔ مسیرها)
-├── src/                  auth · admin · payments · comments · proxy · telegram · db · utils
-├── migrations/           اسکیمای D1 (0001، 0002)
 ├── app/                  پروژهٔ اندروید: native-bridge، scripts، docs، android
 ├── tools/                بیلد و بررسی‌های خودکار
 ├── .assetsignore         تعیین می‌کند چه چیزی عمومی می‌شود
 └── .github/workflows/    build-apk.yml
 ```
 
+`_worker.js`، `src/` و `migrations/` عمداً اینجا نیستند — آن‌ها بک‌اند هستند و در مخزن خصوصی نگه‌داری می‌شوند (بخش بعدی).
+
+## 🧩 بک‌اند کجاست؟
+
+کد سرور — ورودی Worker (`_worker.js`)، ماژول‌های `src/` و اسکیمای D1 (`migrations/`) — **اختصاصی (proprietary)** است و در مخزن خصوصی `khode-mwri/mwri-core` نگه‌داری می‌شود. هیچ مجوزی برای استفاده، کپی یا توزیع آن داده نمی‌شود.
+
+| پرسش | پاسخ |
+|---|---|
+| چرا جدا شد؟ | مجوز GPL فقط برای نیمهٔ منتشرشده (سایت و اپ) لازم است؛ بک‌اند دلیلی برای عمومی‌شدن ندارد |
+| سایت چطور منتشر می‌شود؟ | فقط از مخزن خصوصی: `./deploy.sh` سایت را کلون می‌کند، `src/` و `_worker.js` را روی آن می‌گذارد، گارد asset را اجرا می‌کند و `npx wrangler deploy --name mwri-nama` می‌زند |
+| آیا `npx wrangler deploy` در همین ریپو کار می‌کند؟ | نه؛ `_worker.js` اینجا نیست. این ریپو سایت را می‌سازد، تست می‌کند و APK می‌گیرد |
+| نسخه‌های قبلی چه می‌شوند؟ | `src/`هایی که پیش از این جداسازی در همین ریپو منتشر شده‌اند، تحت همان مجوز زمان انتشار باقی می‌مانند |
+| تست‌های بک‌اند؟ | `tools/test-{guard,quality,telegram}.mjs` بدون `src/` به‌جای شکست، SKIP می‌کنند؛ برای اجرای واقعی از یک درخت کامل استفاده کنید (بخش «تست و بررسی») |
+| گارد عمومی‌شدن؟ | `.assetsignore` و `tools/check-assets-scope.mjs` دست‌نخورده‌اند و هم در CI و هم در جریان انتشار اجرا می‌شوند |
+
 ## 🚀 راه‌اندازی
 
 ```bash
 npm install                 # ابزارها (esbuild)
 npm run build:frontend      # js/*.js  →  js/*.min.js
-npx wrangler deploy         # انتشار روی Cloudflare
 ```
 
-اسکیمای دیتابیس:
+انتشار و هر کار سروری (اسکیمای D1، سکرت‌ها) از مخزن خصوصی `khode-mwri/mwri-core` انجام می‌شود:
 
 ```bash
-npx wrangler d1 execute mwri-db --file=migrations/0001_initial_schema.sql
-npx wrangler d1 execute mwri-db --file=migrations/0002_security_updates.sql
+./deploy.sh                 # کلون سایت + overlay src/ و _worker.js + گارد asset + wrangler deploy
+./deploy.sh --dry-run       # فقط ساخت درخت انتشار در ./site/، بدون deploy
 ```
 
+اسکیمای دیتابیس (از ریشهٔ همان مخزن خصوصی):
+
+```bash
+npx wrangler d1 execute mwri-db --remote --file=migrations/0001_initial_schema.sql
+npx wrangler d1 execute mwri-db --remote --file=migrations/0002_security_updates.sql
+```
+
+> `npx wrangler deploy` داخل همین ریپو اجرا نمی‌شود: `_worker.js` اینجا نیست و `wrangler.json` (`main`) به آن اشاره می‌کند. این ریپو فقط سایت را می‌سازد، تست می‌کند و APK می‌گیرد.
 > هرگز `js/*.min.js` را دستی ویرایش نکنید؛ از `js/*.js` ساخته می‌شود.
 
 ## 🔑 رازها
@@ -139,7 +158,7 @@ npx wrangler secret put SMSIR_API_KEY       # پیامک OTP
 
 | لایه | سازوکار |
 |---|---|
-| انتشار فایل | `.assetsignore` استثنا می‌کند؛ `tools/check-assets-scope.mjs` در CI فایل‌به‌فایل ثابت می‌کند فقط ۲۵ فایل عمومی می‌شوند |
+| انتشار فایل | `.assetsignore` استثنا می‌کند؛ `tools/check-assets-scope.mjs` در CI فایل‌به‌فایل ثابت می‌کند فقط فایل‌های همین سایت (فهرست سفید) عمومی می‌شوند — کد سرور، `wrangler.json` و `package.json` هم در فهرست ممنوعه‌اند |
 | اسرار | هیچ کلیدی در کد نیست؛ `tools/scan-secrets.mjs` در CI اجرا می‌شود |
 | گارد کلاینت | `/api/*` فقط با `Origin`/`Referer` مجاز یا `Sec-Fetch-Site` معتبر؛ curl خالی ۴۰۳ |
 | مسیر بالادست | `/api/proxy` فقط الگوهای کاتالوگ؛ بدون مسیر دلخواه، بدون `..` |
@@ -160,10 +179,19 @@ node tools/check-assets-scope.mjs  # چه چیزی عمومی می‌شود؟
 node tools/scan-secrets.mjs        # جست‌وجوی کلید در فایل‌های ردیابی‌شده
 node tools/test-guard.mjs          # ۳۳ تست گارد، وایت‌لیست، نرخ، SSRF
 node tools/test-quality.mjs        # ۴۱ تست کیفیت و نسخهٔ پرده‌ای
+node tools/test-telegram.mjs       # ۱۲ تست خط لولهٔ تلگرام
 node tools/report-media-hosts.mjs  # پوشش وایت‌لیست میزبان‌های کاتالوگ
 ```
 
-همهٔ این‌ها در CI اجرا می‌شوند و شکست هر کدام بیلد را متوقف می‌کند.
+بررسی‌های source و asset در CI هم اجرا می‌شوند و شکست هر کدام بیلد APK را متوقف می‌کند؛ `npm run check` همهٔ موارد بالا را پشت سر هم اجرا می‌کند.
+
+> سه تست `test-{guard,quality,telegram}` و گزارش `report-media-hosts` به کد سرور (`src/`) نیاز دارند. چون `src/` در این ریپو نیست، تست‌ها **SKIP** می‌کنند (کد خروج ۰) و گزارشگر با پیام روشن خارج می‌شود. برای اجرای واقعی، از درختی استفاده کنید که هر دو نیمه را دارد:
+
+```bash
+# در چک‌اوت خصوصی mwri-core:
+./deploy.sh --dry-run
+cd site && node tools/test-guard.mjs && node tools/test-quality.mjs && node tools/test-telegram.mjs
+```
 
 ## 📦 ساخت و انتشار اپ
 
@@ -206,7 +234,9 @@ cd android && ./gradlew assembleDebug
 
 این پروژه تحت **GNU General Public License v3.0** منتشر می‌شود — متن کامل در [LICENSE](LICENSE).
 
-دلیلش ساده است: پلیر اندروید دیکودر **FFmpeg** را از طریق NextLib همراه دارد و آن کتابخانه GPL-3.0 است. GPL می‌گوید هر کس فایل بیلدشده را دریافت می‌کند باید به سورس کامل دسترسی داشته باشد؛ سورس کامل همین ریپو است و تگ هر نسخه دقیقاً به همان کامیتی اشاره می‌کند که APK از آن ساخته شده.
+**کد سرور زیر این مجوز نیست.** `src/`، `_worker.js` و `migrations/` اختصاصی (proprietary) هستند و در مخزن خصوصی `khode-mwri/mwri-core` نگه‌داری می‌شوند؛ هیچ مجوزی برای آن‌ها داده نمی‌شود. GPL فقط شامل چیزی است که در همین ریپو عمومی منتشر می‌شود: سایت و اپ اندروید. نسخه‌های `src/` که پیش از جداسازی در همین ریپو منتشر شده‌اند، تحت همان مجوز زمان انتشار باقی می‌مانند.
+
+دلیلش ساده است: پلیر اندروید دیکودر **FFmpeg** را از طریق NextLib همراه دارد و آن کتابخانه GPL-3.0 است. GPL می‌گوید هر کس فایل بیلدشده را دریافت می‌کند باید به سورس کامل دسترسی داشته باشد؛ سورس کاملِ اپ و سایت همین ریپو است و تگ هر نسخه دقیقاً به همان کامیتی اشاره می‌کند که APK از آن ساخته شده.
 
 اجزای ثالث، مجوز هرکدام و مسیر جایگزین برداشتن بخش GPL در [NOTICE.md](NOTICE.md) آمده است.
 

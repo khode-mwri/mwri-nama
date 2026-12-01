@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * tools/scan-secrets.mjs — dependency-free secret scanner (Node >= 22, ESM).
  *
@@ -7,8 +10,11 @@
  * Everything secret belongs in Cloudflare Worker secrets (`wrangler secret put`).
  *
  * What it scans
- *   Scope: `src/**`, `js/**`, `index.html`, `tools/**` (git-tracked files only, or a
- *   filesystem walk when git is unavailable). This file itself is skipped.
+ *   Scope: `js/**`, `index.html`, `tools/**`, plus `src/**` whenever it is present
+ *   (the backend is proprietary and private — see README, "Where is the backend?";
+ *   run this from a tree that has both halves, e.g. mwri-core/site/, to scan it).
+ *   Git-tracked files only, or a filesystem walk when git is unavailable. This
+ *   file itself is skipped.
  *   Only text files are read (NUL-byte / known-binary-extension files are skipped).
  *
  * Rules

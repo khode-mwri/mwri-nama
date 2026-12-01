@@ -12,6 +12,12 @@
 # as static assets, and `.github/**` is excluded from that upload by the `.git*` rule in
 # `.assetsignore`. Nothing here writes into the site bundle.
 #
+# The Worker backend (`src/`, `_worker.js`, `migrations/`) is NOT part of this repository any more:
+# it is proprietary, lives in the private repo khode-mwri/mwri-core and is deployed from there
+# (README, "Where is the backend?"). This workflow needs only the public site files
+# (index.html, js/*.min.js, style.min.css, fonts/, images) plus app/, so the APK build is unaffected.
+# The source/asset guards below stay: they are what keeps a stray backend file out of the upload.
+#
 # Required repository secrets (release/dispatch runs only):
 #   ANDROID_KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
 # Human checklist, keystore generation and disaster warnings: app/docs/RELEASE.md

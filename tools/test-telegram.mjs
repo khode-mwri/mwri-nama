@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * tools/test-telegram.mjs — dependency-free harness for the Telegram content pipeline.
  *
@@ -29,7 +32,23 @@
  * Run:  node tools/test-telegram.mjs      (exit code 1 when anything FAILs)
  */
 
-import {
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+/*
+ * The server half (src/, _worker.js) is proprietary and lives in the private
+ * repository `khode-mwri/mwri-core`; this repository publishes the site only, so
+ * a plain clone has no src/ and this suite has nothing to import. Skip (exit 0)
+ * instead of failing `npm run check`. To run it for real, use a tree that holds
+ * both halves — `./deploy.sh --dry-run` in mwri-core builds one in `site/` — and
+ * run `node tools/test-telegram.mjs` from there.
+ */
+if (!existsSync(fileURLToPath(new URL('../src/', import.meta.url)))) {
+    console.log('SKIP  test-telegram: no src/ in this checkout — the backend is private (khode-mwri/mwri-core).');
+    process.exit(0);
+}
+
+const {
     CAPTION_LIMIT,
     escapeHtml,
     trimAtWordBoundary,
@@ -43,7 +62,7 @@ import {
     processHollywoodNews,
     handleScheduledAutopilot,
     resetPhotoProbeCache
-} from '../src/telegram/index.js';
+} = await import('../src/telegram/index.js');
 
 /* -------------------------------------------------------------------------- */
 /* Tiny test runner                                                           */

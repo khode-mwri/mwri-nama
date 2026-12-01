@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 MwriFlix — https://mwri.app
+ */
+
 package app.mwri.flix;
 
 import android.net.Uri;
@@ -30,6 +35,8 @@ import java.lang.ref.WeakReference;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 
+import app.mwri.flix.client.AppSignature;
+import app.mwri.flix.client.MwriClientPlugin;
 import app.mwri.flix.download.MwriDownloadPlugin;
 import app.mwri.flix.player.MwriPlayerPlugin;
 import app.mwri.flix.secure.MwriSecurePlugin;
@@ -95,6 +102,14 @@ import app.mwri.flix.secure.MwriSecurePlugin;
 public class MainActivity extends BridgeActivity {
 
     private static final String TAG = "MwriShell";
+
+    /**
+     * App marker appended to the WebView User-Agent (see {@link #tagUserAgent()}).
+     * The Worker matches the lowercase form {@code " mwriflixapp/"} only; keep the
+     * two spellings in sync with {@code looksLikeAppRequest()} in
+     * mwri-core/src/utils/security.js.
+     */
+    private static final String UA_APP_TOKEN = "MwriFlixApp/";
 
     /** Primary origin first, then the mirrors; the order is the fallback order. */
     private static final String[] FALLBACK_URLS = {
@@ -213,6 +228,12 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MwriPlayerPlugin.class);
         registerPlugin(MwriDownloadPlugin.class);
         registerPlugin(MwriSecurePlugin.class);
+        // App identity for the anti-clone gate: native-bridge/client.js reads
+        // it once per document and puts it on the same-origin /api/* calls as
+        // `X-Mwri-App`. Registered like the other custom plugins (not via
+        // capacitor.plugins.json); it must exist before the bridge builds its
+        // registry, hence before super.onCreate().
+        registerPlugin(MwriClientPlugin.class);
 
         super.onCreate(savedInstanceState);
 
@@ -279,6 +300,8 @@ public class MainActivity extends BridgeActivity {
             Log.w(TAG, "cannot apply the WebView settings", t);
         }
 
+        tagUserAgent();
+
         // A dark WebView background removes the white/black flash while a page is still blank.
         try {
             wv.setBackgroundColor(0xFF0B0D12);
@@ -298,6 +321,54 @@ public class MainActivity extends BridgeActivity {
         } catch (Throwable t) {
             Log.w(TAG, "cannot access the bridge WebView", t);
             return null;
+        }
+    }
+
+    /**
+     * Appends a stable token to the WebView User-Agent:
+     * {@code " MwriFlixApp/<versionName>"}.
+     *
+     * <p>Why it exists: the Worker's attestation gate ({@code verifyAppAttestation} in
+     * mwri-core/src/utils/security.js) refuses a request only when it comes from
+     * <em>this</em> app. The obvious marker — an Android WebView adds {@code "; wv)"} to
+     * its UA — is wrong, because every in-app browser on Android is a WebView too:
+     * Telegram, Instagram and friends would be classified as "the app" and users
+     * logging in from those browsers would be refused once {@code APP_GATE=on}. A
+     * positive token identifies our shell and nothing else.
+     *
+     * <p>Consequence for the gate's threat model, stated where it matters: a clone that
+     * drops the injected bridge can also drop this token, so the marker is only a
+     * second lock on the same door as {@code X-Mwri-App}. It catches a repackage that
+     * kept the shell (and therefore the token) but stripped the header.
+     *
+     * <p>The suffix is appended, never prepended, so the existing UA checks in
+     * {@code js/player.js} ({@code /android/i}) keep working, and it is idempotent
+     * across activity re-creations.
+     */
+    private void tagUserAgent() {
+        final WebView wv = webView;
+        if (wv == null) {
+            return;
+        }
+        try {
+            final WebSettings settings = wv.getSettings();
+            final String current = settings.getUserAgentString();
+            if (current == null || current.isEmpty()) {
+                Log.w(TAG, "webview UA is empty; leaving it alone");
+                return;
+            }
+            if (current.contains(UA_APP_TOKEN)) {
+                Log.i(TAG, "webview UA already tagged as the app shell");
+                return;
+            }
+            final String versionName = AppSignature.versionName(this);
+            final String suffix = " MwriFlixApp/" + (versionName == null ? "0" : versionName);
+            settings.setUserAgentString(current + suffix);
+            Log.i(TAG, "webview UA tagged as the app shell (MwriFlixApp/" + versionName + ")");
+        } catch (Throwable t) {
+            // A missing UA token only disables the APP_GATE=on extra check; the
+            // X-Mwri-App header is independent of it.
+            Log.w(TAG, "cannot tag the webview User-Agent", t);
         }
     }
 

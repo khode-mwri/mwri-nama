@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * Source hygiene check, run in CI before the Android build.
  *
@@ -108,9 +111,15 @@ function javaBalance(src) {
 
 const gitRoot = repoRoot;
 // Everything that ships (or is built into something that ships) must be checked.
-// The site files at the repo root (index.html, js/, src/, _worker.js) are exactly
-// the ones a Persian-text corruption would damage, so they are first-class here —
-// an earlier version only walked app/ and silently missed a corrupted _worker.js.
+// The site files at the repo root (index.html, js/) are exactly the ones a
+// Persian-text corruption would damage, so they are first-class here — an earlier
+// version only walked app/ and silently missed a corrupted _worker.js.
+//
+// src/ and _worker.js (the Worker backend) are proprietary and now live in the
+// private repository khode-mwri/mwri-core (README: "Where is the backend?"), so
+// this checkout has no such files. Every lookup below is existence-guarded
+// (statSafe), which keeps the check valid here and still covers the server files
+// when it runs against a tree that holds both halves (e.g. mwri-core/site/).
 const roots = [
   path.join(repoRoot, 'js'),
   path.join(repoRoot, 'src'),

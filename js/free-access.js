@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /*!
  * mwri.app — temporary free access campaign, 1405/10/30 (ends 2027-01-20T23:59:59+03:30).
  * Total no-op once the window closes. ES5, no imports, no network, no console output.

@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * Reports every media host currently used by the live catalog.
  *
@@ -12,7 +15,7 @@
  *
  * It prints host -> count and flags every host that the allow-list would reject.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,7 +25,16 @@ const BASE = process.env.MWRI_BASE || 'https://mwri.app';
 
 /** Reads the allow-list straight out of src/utils/helpers.js (single source of truth). */
 function readAllowList() {
-  const src = readFileSync(path.join(repoRoot, 'src/utils/helpers.js'), 'utf8');
+  const helpersPath = path.join(repoRoot, 'src/utils/helpers.js');
+  if (!existsSync(helpersPath)) {
+    // The allow-list lives in the proprietary backend, which is no longer part of
+    // this repository (khode-mwri/mwri-core, README: "Where is the backend?").
+    console.error('report-media-hosts: src/utils/helpers.js is not in this checkout.');
+    console.error('  The stream allow-list is server-side and private now. Run this from a tree');
+    console.error('  that has both halves (mwri-core: ./deploy.sh --dry-run, then cd site).');
+    process.exit(1);
+  }
+  const src = readFileSync(helpersPath, 'utf8');
   const block = /const allowedMediaDomains = \[([\s\S]*?)\];/.exec(src);
   const domains = block ? [...block[1].matchAll(/'([^']+)'/g)].map((m) => m[1]) : [];
   const pattern = /const mediaFamilyPattern = (\/.+\/);/.exec(src);

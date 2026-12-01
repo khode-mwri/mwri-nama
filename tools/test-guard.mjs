@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * Guard regression test — `node tools/test-guard.mjs`
  *
@@ -21,12 +24,28 @@
  * Exit code 0 = all PASS, 1 = at least one FAIL.
  */
 
-import {
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+/*
+ * The server half (src/, _worker.js) is proprietary and lives in the private
+ * repository `khode-mwri/mwri-core`; this repository publishes the site only, so
+ * a plain clone has no src/ and this suite has nothing to import. Skip (exit 0)
+ * instead of failing `npm run check`. To run it for real, use a tree that holds
+ * both halves — `./deploy.sh --dry-run` in mwri-core builds one in `site/` — and
+ * run `node tools/test-guard.mjs` from there.
+ */
+if (!existsSync(fileURLToPath(new URL('../src/', import.meta.url)))) {
+    console.log('SKIP  test-guard: no src/ in this checkout — the backend is private (khode-mwri/mwri-core).');
+    process.exit(0);
+}
+
+const {
     isAuthorizedClientRequest,
     isAuthorizedClientRequestWithEnv,
     validateProxyEndpoint
-} from '../src/utils/security.js';
-import { handleProxyRoute } from '../src/proxy/routes.js';
+} = await import('../src/utils/security.js');
+const { handleProxyRoute } = await import('../src/proxy/routes.js');
 
 /* -------------------------------------------------------------------------- */
 /* Harness                                                                    */

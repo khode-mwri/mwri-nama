@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * Quality-label regression test — `node tools/test-quality.mjs`
  *
@@ -16,7 +19,23 @@
  * repository root with Node 22+ (ESM). Exit code 0 = all PASS, 1 = at least one FAIL.
  */
 
-import { detectScreenerSource, parseF2MQuality } from '../src/utils/helpers.js';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+/*
+ * The server half (src/, _worker.js) is proprietary and lives in the private
+ * repository `khode-mwri/mwri-core`; this repository publishes the site only, so
+ * a plain clone has no src/ and this suite has nothing to import. Skip (exit 0)
+ * instead of failing `npm run check`. To run it for real, use a tree that holds
+ * both halves — `./deploy.sh --dry-run` in mwri-core builds one in `site/` — and
+ * run `node tools/test-quality.mjs` from there.
+ */
+if (!existsSync(fileURLToPath(new URL('../src/', import.meta.url)))) {
+    console.log('SKIP  test-quality: no src/ in this checkout — the backend is private (khode-mwri/mwri-core).');
+    process.exit(0);
+}
+
+const { detectScreenerSource, parseF2MQuality } = await import('../src/utils/helpers.js');
 
 /* -------------------------------------------------------------------------- */
 /* Tiny harness (PASS/FAIL lines, no thrown assertion escapes)                */

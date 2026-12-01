@@ -5,6 +5,10 @@
 # ============================================================================
 
 # --- Server-side code and data: never publish -------------------------------
+# The Worker backend now lives in the PRIVATE repo khode-mwri/mwri-core (README:
+# "Where is the backend?"), so these files are normally absent here. The rules
+# stay anyway: deploy.sh overlays src/ and _worker.js into the deploy tree, and a
+# stray copy in this repo must never be served publicly either.
 _worker.js
 src/
 migrations/

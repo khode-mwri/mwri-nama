@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 // Classify which media hosts are reachable through the site's edge proxy.
 const BASE = 'https://mwri.app';
 

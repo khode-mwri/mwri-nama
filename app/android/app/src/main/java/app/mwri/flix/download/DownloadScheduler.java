@@ -1,3 +1,8 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 MwriFlix — https://mwri.app
+ */
+
 package app.mwri.flix.download;
 
 import android.content.Context;

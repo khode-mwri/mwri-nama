@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 // Probe a media URL through the site's /api/stream proxy and identify MKV codecs.
 // Usage: node probe-mkv.js "<media url>" ["<media url>" ...]
 

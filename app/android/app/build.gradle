@@ -19,8 +19,31 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false
+            // Release hardening (anti-clone + size), see app/docs/RELEASE.md:
+            //  - minifyEnabled: R8 shrinks and obfuscates the Java/WebView glue, so a
+            //    repackaged clone gets neither our class names nor a free map of the
+            //    bridge. Everything the app reaches reflectively (Capacitor plugins,
+            //    @PluginMethod dispatch, the JavascriptInterface, nextlib's JNI-held
+            //    renderer classes) is kept explicitly in proguard-rules.pro — the
+            //    obfuscator cannot see those call sites on its own.
+            //  - shrinkResources: drops the resources nothing references. Every R.*
+            //    reference in this app is a static field (R.raw.offline,
+            //    R.drawable.ic_download_*), so the shrinker sees them all; keep it off
+            //    if a future feature resolves resources by name at runtime.
+            // R8 writes app/build/outputs/mapping/release/mapping.txt: archive it with
+            // the release (never ship it inside the APK) to deobfuscate crash reports.
+            minifyEnabled true
+            shrinkResources true
+            // The non-optimizing default file is deliberate: it keeps R8's assumptions
+            // conservative for three ABI splits plus media3/nextlib. Switch to
+            // 'proguard-android-optimize.txt' only after a device smoke test of the
+            // player, downloads and the biometric prompt.
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            // Never minified: the debug APK is the one used for stack traces and for
+            // checking that the attestation header matches the debug signing key.
+            minifyEnabled false
         }
     }
 

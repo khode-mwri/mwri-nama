@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * CinemaHub Main Application Controller
  * Handles routing, UI state, rendering, modals, and user lists.

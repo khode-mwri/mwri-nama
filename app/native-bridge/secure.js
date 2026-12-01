@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 MwriFlix — https://mwri.app
+
 /**
  * MwriNative.secure — web side of the MwriSecure plugin (contract §3.3 and §6).
  *

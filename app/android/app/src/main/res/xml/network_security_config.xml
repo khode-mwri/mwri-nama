@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MwriFlix network security configuration (TEMPLATE, NOT ACTIVE YET).
+
+  This file is deliberately NOT referenced from AndroidManifest.xml, so it has
+  zero effect on the current app: nothing here can break a release. It exists so
+  that certificate pinning for mwri.app is one attribute away, and so the pins
+  are filled in from measurements rather than from memory (the pins cannot be
+  known offline: they are the SPKI hashes of the certificate chain Cloudflare
+  serves right now).
+
+  HOW TO TURN IT ON
+  ==================
+  1. Read app/docs/PINS.md and extract the leaf AND an independent backup pin.
+  2. Paste the base64 SPKI hashes over the two placeholders below and set a real
+     expiration date (YYYY-MM-DD, at most ~12 months out, renewed with the app
+     release that changes the pins).
+  3. Uncomment the whole <domain-config> element below.
+  4. Uncomment android:networkSecurityConfig in AndroidManifest.xml.
+  5. Build, install, and prove on a device that the app still loads
+     https://mwri.app (catalogue + playback) and that the offline page still
+     appears when the network is cut.
+
+  WHAT THE PIN PROTECTS AGAINST
+  =============================
+  A forged certificate chain (a user-installed CA, a captive portal, a
+  corporate proxy) cannot impersonate mwri.app for this app. It does NOT and
+  cannot stop a repackaged clone: the clone's author edits the APK and its
+  certificates however they like. The anti-clone control is the X-Mwri-App
+  attestation gate on the Worker; pinning only makes the client's trust
+  decision stricter, which is why it is optional and must never be enabled
+  without a backup pin.
+
+  WHY base-config KEEPS cleartext
+  ===============================
+  android:usesCleartextTraffic="true" in the manifest is intentional: the
+  content hosts publish plain http:// media and the native ExoPlayer screen, not
+  the WebView, is what loads them. A network security config overrides that
+  manifest flag, so cleartextTrafficPermitted="true" is restated here to keep
+  the player working the day this file is wired in. If the media hosts ever
+  support TLS, flip both places together.
+-->
+<network-security-config>
+
+    <!-- Default trust for everything: system CAs, cleartext allowed exactly as
+         the manifest says today. No pins apply. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <!--
+      PINNED CONFIGURATION FOR mwri.app (INACTIVE, see "HOW TO TURN IT ON" above).
+
+      digest="SHA-256" holds the base64 of sha256(DER SubjectPublicKeyInfo) of a
+      certificate in the chain, which is what tools/certificate pinning uses (it
+      survives certificate renewal as long as the same key pair is reused).
+
+      The first pin is the leaf or intermediate currently served for mwri.app.
+      The second pin MUST be a backup from a different key pair that is not in
+      use yet; without it, the first Cloudflare certificate rotation bricks the
+      app for every user, with no way to recover except an app update nobody can
+      download from the site that no longer loads.
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">mwri.app</domain>
+        <pin-set expiration="2027-06-30">
+            <pin digest="SHA-256">REPLACE_WITH_BASE64_SPKI_SHA256_OF_THE_LIVE_CHAIN</pin>
+            <pin digest="SHA-256">REPLACE_WITH_BASE64_SPKI_SHA256_OF_THE_BACKUP_KEY</pin>
+        </pin-set>
+    </domain-config>
+    -->
+
+</network-security-config>
