@@ -65,6 +65,10 @@ The shim is plain JS (no bundler, no imports) and is injected into the WebView a
 the end of `<body>` **before** `js/app.min.js` runs its first interaction.
 Files are concatenated by `scripts/sync-web.mjs` into `www/native-bridge.js`.
 
+Order: `index.js` → `client.js` → `secure.js` → `player.js` → `download.js`. `client.js`
+must run before the others because it patches `window.fetch` with the
+`X-Mwri-App` attestation header.
+
 ### 3.1 Player interception
 
 `app.js` calls exactly one entry point today:
@@ -196,6 +200,19 @@ Never log the token, never expose it to `console.log`, never write it to a file
 without `EncryptedSharedPreferences`.
 
 ---
+
+
+## 6b. `MwriClient` plugin
+
+| Method | Payload | Result |
+|---|---|---|
+| `getAttestation` | — | `{ signatureSha256, packageName, versionName, androidIdHash }` |
+
+`androidIdHash` is `sha256(ANDROID_ID + packageName)` — the raw id never leaves the
+device. `signatureSha256` is the signing certificate digest; the shell also appends
+` MwriFlixApp/<versionName>` to the WebView user agent. The Worker compares the
+`X-Mwri-App` header against `APP_SIGNATURE_SHA256`; when that secret is unset the
+gate is fail-open, and a browser (no header, no UA token) is never refused.
 
 ## 7. File ownership (write scopes)
 
