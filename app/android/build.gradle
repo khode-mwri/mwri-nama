@@ -21,6 +21,15 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // NextLib's prebuilt Media3 FFmpeg extension (video + audio decoders for
+        // MKV/HEVC/AC-3/DTS) is published on JitPack, not on Maven Central.
+        maven {
+            url 'https://jitpack.io'
+            content {
+                includeGroup 'com.github.anilbeesetti.nextlib'
+                includeGroup 'com.github.anilbeesetti'
+            }
+        }
     }
 }
 

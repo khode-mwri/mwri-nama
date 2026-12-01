@@ -53,8 +53,10 @@ import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.RenderersFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -125,6 +127,20 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     /** Audio mime types that only play on devices with the matching platform decoder. */
     private static final String[] RISKY_AUDIO_MIME_TYPES = {
             "audio/ac3", "audio/eac3", "audio/vnd.dts", "audio/vnd.dts.hd", "audio/true-hd", "audio/truehd"
+    };
+
+    /**
+     * Mime types the bundled FFmpeg extension decodes in software (NextLib's renderers
+     * append libavcodec per ABI). A file whose platform decoder is missing but which is
+     * listed here is still attempted instead of being rejected as a codec error.
+     */
+    private static final String[] FFMPEG_DECODED_MIME_TYPES = {
+            // audio: the codecs phones most often lack (MKV with DTS/AC-3 tracks)
+            "audio/ac3", "audio/eac3", "audio/vnd.dts", "audio/vnd.dts.hd", "audio/true-hd", "audio/truehd",
+            "audio/opus", "audio/vorbis", "audio/flac",
+            // video: HEVC and the older codecs still present in the catalog
+            "video/hevc", "video/h265", "video/avc", "video/h264", "video/mpeg2", "video/mp4v-es",
+            "video/x-vnd.on2.vp8", "video/x-vnd.on2.vp9", "video/av01"
     };
 
     private static final Rational PIP_ASPECT_RATIO = new Rational(16, 9);
@@ -527,7 +543,13 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
     private void initializePlayer() {
         try {
-            ExoPlayer created = new ExoPlayer.Builder(this).build();
+            // NextLib's factory keeps the platform decoders first and appends the
+            // FFmpeg software renderers as a fallback, so hardware playback stays
+            // exactly as before while AC-3/E-AC-3/DTS audio and HEVC video that the
+            // device cannot decode in hardware still play. The .so files ship per ABI
+            // (see the nextlib-media3ext dependency in app/build.gradle).
+            RenderersFactory renderersFactory = new NextRenderersFactory(this);
+            ExoPlayer created = new ExoPlayer.Builder(this, renderersFactory).build();
             player = created;
             if (playerView != null) {
                 playerView.setPlayer(created);
@@ -690,18 +712,18 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         videoMime = video;
         audioMime = audio;
 
-        if (!hasPlatformDecoder(video)) {
+        if (!hasPlatformDecoder(video) && !isFfmpegDecodable(video)) {
             failWithError(PlayerBridge.CODE_CODEC,
                     "کدک ویدیوی «" + video + "» در این دستگاه پشتیبانی نمی‌شود");
             return;
         }
 
-        if (audio != null && isRiskyAudioMimeType(audio) && !hasPlatformDecoder(audio)) {
+        if (audio != null && isRiskyAudioMimeType(audio) && !hasPlatformDecoder(audio) && !isFfmpegDecodable(audio)) {
             audioUnsupported = true;
             if (player != null) {
                 player.setVolume(0f);
             }
-            Log.w(TAG, "audio codec " + audio + " has no platform decoder: playing muted");
+            Log.w(TAG, "audio codec " + audio + " has no platform or FFmpeg decoder: playing muted");
             showHint("صدای این فایل پشتیبانی نمی‌شود؛ پخش بی‌صدا ادامه می‌یابد");
         }
 
@@ -728,6 +750,24 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             }
         }
         return null;
+    }
+
+    /**
+     * True when the bundled FFmpeg extension can decode this mime type even though the
+     * device has no hardware decoder for it. NextLib's factory appends those software
+     * renderers (libavcodec per ABI), so refusing the file here would block a file that
+     * actually plays.
+     */
+    private static boolean isFfmpegDecodable(@Nullable String mimeType) {
+        if (mimeType == null || mimeType.isEmpty()) {
+            return false;
+        }
+        for (String supported : FFMPEG_DECODED_MIME_TYPES) {
+            if (supported.equalsIgnoreCase(mimeType)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean hasPlatformDecoder(@Nullable String mimeType) {
