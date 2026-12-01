@@ -12,6 +12,20 @@ Related: [`NATIVE-CONTRACT.md`](./NATIVE-CONTRACT.md) (§1 ground rules, §7 fil
 
 ---
 
+## When a build is triggered
+
+The owner asks for every build explicitly. After a change lands, the lead asks
+"build now?" and only then starts a run. Nothing is released on a timer.
+
+| Situation | Run this | Result |
+| --- | --- | --- |
+| quick compile check | `workflow_dispatch` (publish = false) | signed APK as an artifact, no Release |
+| batched beta | `workflow_dispatch` with `publish = true` and a version | pre-release with v7/v8/universal + SHA256SUMS |
+| ordinary push to `main` | automatic | unsigned debug APK as an artifact |
+
+Tags no longer publish on their own: a release is always a deliberate dispatch,
+so several changes ship together instead of one release per commit.
+
 ## 1. Trigger matrix — what runs when
 
 | Trigger | Build | Signing | GitHub Release | Where the APK ends up |
