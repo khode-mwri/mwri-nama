@@ -107,7 +107,18 @@ function javaBalance(src) {
 }
 
 const gitRoot = repoRoot;
-const roots = [path.join(repoRoot, '.github'), path.join(appRoot, 'native-bridge'), path.join(appRoot, 'scripts')];
+// Everything that ships (or is built into something that ships) must be checked.
+// The site files at the repo root (index.html, js/, src/, _worker.js) are exactly
+// the ones a Persian-text corruption would damage, so they are first-class here —
+// an earlier version only walked app/ and silently missed a corrupted _worker.js.
+const roots = [
+  path.join(repoRoot, 'js'),
+  path.join(repoRoot, 'src'),
+  path.join(repoRoot, 'tools'),
+  path.join(repoRoot, '.github'),
+  path.join(appRoot, 'native-bridge'),
+  path.join(appRoot, 'scripts')
+];
 const appJava = [];
 collectFiles(path.join(appRoot, 'android', 'app', 'src'), appJava);
 
@@ -116,8 +127,17 @@ for (const r of roots) {
   if (statSafe(r)) collectFiles(r, appJava);
 }
 for (const f of appJava) files.add(f);
-// root-level workflow already covered; also add the app config JSONs
-for (const extra of ['app/package.json', 'app/capacitor.config.json', 'app/android/app/build.gradle', 'app/android/app/src/main/AndroidManifest.xml']) {
+// Root-level files and the app configs.
+for (const extra of [
+  'index.html',
+  '_worker.js',
+  'package.json',
+  'app/package.json',
+  'app/capacitor.config.json',
+  'app/android/app/build.gradle',
+  'app/android/app/src/main/AndroidManifest.xml',
+  'app/android/app/src/main/res/raw/offline.html'
+]) {
   const p = path.join(repoRoot, extra);
   if (statSafe(p)) files.add(p);
 }
@@ -143,17 +163,32 @@ for (const file of files) {
 
   const text = buf.toString('utf8');
 
-  // Mojibake guard. A PowerShell `Get-Content -Raw` + `WriteAllText` round-trip
-  // reads Persian as ANSI and writes UTF-8, turning every Persian string into
-  // "Ù…ÙˆØ±ÛŒ". That shipped once and broke the whole page; it must never ship again.
-  // Correct UTF-8 Persian never contains these Latin-1 mojibake prefixes.
-  if (/\.(html|js|mjs|css|md|java|json)$/i.test(file)) {
-    const mojibake = (text.match(/[ÃÂ][\u0080-\u00BF]|[ÙØÚÛ][\u0080-\u00BF]/g) || []).length;
-    const persian = (text.match(/[\u0600-\u06FF]/g) || []).length;
-    if (mojibake > 0 && persian < mojibake) {
+  // Mojibake guard.
+  //
+  // Two ways this happens here:
+  //  1. a PowerShell `Get-Content -Raw` + `WriteAllText` round-trip reads Persian
+  //     as ANSI and writes UTF-8, so `موری` becomes `Ù…ÙˆØ±ÛŒ`;
+  //  2. an agent writes a Persian literal through a shell heredoc with the wrong
+  //     code page, which produces the same pattern in a single string.
+  //
+  // Both require that correct-U8 Persian text never contains C1 control characters
+  // (U+0080-U+009F) nor a Latin-1 letter immediately followed by a cp1252
+  // punctuation character. Comparing counts against the Persian count (the old
+  // rule) misses files that contain plenty of valid Persian — which is exactly how
+  // a corrupted `_worker.js` slipped through, so the check is now pattern-based.
+  if (/\.(html|js|mjs|css|md|java|json)$/i.test(file) && !name.startsWith('tools/')) {
+    const c1 = (text.match(/[\u0080-\u009F]/g) || []).length;
+    const mojibake = (
+      text.match(
+        /[ÃÂÙØÚÛ][\u0080-\u00BF\u0152\u0153\u0178\u02C6\u02DC\u2013-\u203A]|[\u00C0-\u00FF][\u2018-\u203A\u0152\u0153\u0178]/g
+      ) || []
+    ).length;
+    if (c1 > 0 || mojibake > 2) {
       HARD.push(
-        `${name}: looks like ANSI->UTF-8 mojibake (${mojibake} bad sequences vs ${persian} Persian chars). ` +
-          'Re-save the file as UTF-8 with a UTF-8-aware editor; never round-trip it through PowerShell Get-Content/Set-Content.'
+        `${name}: contains ${mojibake} mojibake sequence(s) and ${c1} C1 control char(s). ` +
+          'Persian text was decoded with the wrong code page (ANSI/cp1252) at some point. ' +
+          'Fix it by re-reading the original bytes as UTF-8 — never round-trip a repo file through ' +
+          'PowerShell Get-Content/Set-Content, and write Persian literals with a UTF-8-aware editor.'
       );
     }
   }

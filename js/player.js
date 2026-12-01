@@ -37,6 +37,10 @@ class MXPlayer {
         this.seekTarget = 0;
         this.availableSources = [];
         this.currentQuality = '';
+        this.currentSubtitleUrl = null;
+        this.savedResumeTime = 0;
+        this.resumeTimer = null;
+        this.hudTimer = null;
     }
 
     init() {
@@ -272,6 +276,7 @@ class MXPlayer {
         speedBtn?.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
+            if (!speedMenu) return;
             const isOpen = speedMenu.classList.toggle('active');
             if (isOpen) {
                 clearTimeout(this.controlsTimeout); // Keep controls visible while menu is open
@@ -416,7 +421,7 @@ class MXPlayer {
                     this.touchStartY = touch.clientY;
                 } else if (this.swipeType === 'seek') {
                     const seekDelta = deltaX * 0.4;
-                    this.seekTarget = Math.max(0, Math.min(this.video.duration || 0, this.seekTarget + seekDelta));
+                    this.seekTarget = this.clampTime(this.seekTarget + seekDelta);
                     this.showHud('seek', this.formatTime(this.seekTarget));
                     this.touchStartX = touch.clientX;
                 }
@@ -546,18 +551,21 @@ class MXPlayer {
      * Open player with movie & source URL
      */
     play(movie, sourceUrl, qualityTitle = '', availableSources = []) {
+        const wasOpen = this.isOpen();
+
+        // Re-entering play() for another quality must not inherit anything from the
+        // previous call: the one-shot direct fallback, the old resume time/banner and
+        // the previous error banner all used to survive into the next session.
         this.currentMovie = movie;
         this.currentSource = sourceUrl;
-        this.currentQuality = qualityTitle;
+        this.currentQuality = qualityTitle || '';
         this.availableSources = availableSources || [];
+        this.hasTriedDirectFallback = false;
+        this.hideResumeBanner();
+        const staleBanner = document.getElementById('mx-error-banner');
+        if (staleBanner) staleBanner.classList.remove('show');
 
-        // Set Title
-        const titleEl = document.getElementById('mx-player-title');
-        if (titleEl) {
-            const t = window.app?.getItemTitles ? window.app.getItemTitles(movie) : null;
-            const displayTitle = t ? t.main : movie.title;
-            titleEl.textContent = `${displayTitle} ${qualityTitle ? `(${qualityTitle})` : ''}`;
-        }
+        this.setTitle(movie, this.currentQuality);
 
         // Set Video Source via HTTPS Stream Proxy to prevent Mixed Content blocking, sanitize headers, and enforce CORS
         const sessionToken = window.authManager?.sessionToken || 'guest';
@@ -576,8 +584,10 @@ class MXPlayer {
         this.modal.classList.remove('pseudo-landscape');
         this.isLandscape = false;
 
-        // Push History State so mobile swipe-back or back button closes player without exiting page
-        if (window.history && window.history.pushState) {
+        // Push History State so mobile swipe-back or back button closes player without exiting page.
+        // Only once per open: a quality switch re-enters play() and used to push a second
+        // state, which left the back button needing an extra press to leave the player.
+        if (!wasOpen && window.history && window.history.pushState) {
             window.history.pushState({ modal: 'mx-player' }, '', window.location.href);
         }
 
@@ -597,6 +607,47 @@ class MXPlayer {
         this.showControls();
     }
 
+    /**
+     * Title bar: movie name (own ellipsis) + quality chip (never clipped).
+     *
+     * The quality string now carries the screener marker produced by app.js
+     * detectSourceQuality() («1080p • 🎥 نسخه پردهای»). Appending it as plain text
+     * made it the first thing the single-line `text-overflow: ellipsis` title lost
+     * (RTL clips the tail), and mixing an LTR number with Persian inside the same
+     * text run let the bidi algorithm reorder it. Rendering the label as a separate
+     * `dir="auto"` flex item keeps it intact; the title itself is set with
+     * textContent only (no HTML injection from catalog strings).
+     */
+    setTitle(movie, qualityTitle) {
+        const titleEl = document.getElementById('mx-player-title');
+        if (!titleEl) return;
+
+        const t = window.app?.getItemTitles ? window.app.getItemTitles(movie) : null;
+        const name = String((t && t.main) || (movie && movie.title) || '').trim();
+        const label = String(qualityTitle || '').trim();
+
+        titleEl.textContent = '';
+        titleEl.style.display = 'flex';
+        titleEl.style.alignItems = 'center';
+        titleEl.style.gap = '0.45rem';
+
+        const nameEl = document.createElement('span');
+        nameEl.textContent = name || 'پخش آنلاین';
+        nameEl.style.cssText = 'min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
+        titleEl.appendChild(nameEl);
+
+        if (label) {
+            const metaEl = document.createElement('span');
+            metaEl.textContent = `(${label})`;
+            metaEl.setAttribute('dir', 'auto');
+            metaEl.style.cssText = 'flex: 0 0 auto; font-size: 0.82em; font-weight: 600; color: var(--accent-gold); white-space: nowrap;';
+            titleEl.appendChild(metaEl);
+            titleEl.title = `${name} (${label})`;
+        } else {
+            titleEl.title = name;
+        }
+    }
+
     close(popHistory = true) {
         // 1. Immediately restore page scrolling
         document.body.classList.remove('modal-open');
@@ -604,6 +655,16 @@ class MXPlayer {
 
         this.closeSubtitleSheet();
         this.stopAutoSave();
+        // Drop the subtitle <track> and its blob before the element reloads, otherwise
+        // a dead track (revoked object URL) stays attached and the next session
+        // inherits it.
+        if (this.currentSubtitleUrl) {
+            try {
+                URL.revokeObjectURL(this.currentSubtitleUrl);
+            } catch (e) {}
+            this.currentSubtitleUrl = null;
+        }
+        this.removeSubtitleTracks();
         if (this.video) {
             try {
                 this.video.pause();
@@ -611,12 +672,7 @@ class MXPlayer {
                 this.video.load();
             } catch (e) {}
         }
-        if (this.currentSubtitleUrl) {
-            try {
-                URL.revokeObjectURL(this.currentSubtitleUrl);
-            } catch (e) {}
-            this.currentSubtitleUrl = null;
-        }
+        this.hideResumeBanner();
         const errBanner = document.getElementById('mx-error-banner');
         if (errBanner) errBanner.classList.remove('show');
 
@@ -638,14 +694,23 @@ class MXPlayer {
             } catch (e) {}
         }
         this.currentMovie = null;
+        this.currentSource = null;
+        this.currentQuality = '';
+        this.availableSources = [];
         this.isLocked = false;
         this.updateLockUI();
 
-        // If closed via close button (not popstate), pop history state cleanly
+        // If closed via close button (not popstate), pop history state cleanly.
+        // A rotation to landscape pushed a second state on top of the open state, so
+        // closing from landscape has to step back over both, otherwise the next back
+        // press silently burns that leftover entry.
         if (popHistory && window.history && window.history.state && window.history.state.modal === 'mx-player') {
+            const steps = window.history.state.view === 'landscape' ? -2 : -1;
             try {
-                window.history.back();
-            } catch (e) {}
+                window.history.go(steps);
+            } catch (e) {
+                try { window.history.back(); } catch (e2) {}
+            }
         }
     }
 
@@ -673,9 +738,21 @@ class MXPlayer {
         if (centerIcon) centerIcon.innerHTML = path;
     }
 
+    /**
+     * Clamp a target time to the media duration.
+     * `video.duration` is NaN until metadata is known; the old
+     * `Math.min(video.duration || 0, …)` turned NaN into 0 and silently rewound
+     * the video to the very start on any seek attempt before metadata.
+     */
+    clampTime(seconds) {
+        const target = Math.max(0, Number(seconds) || 0);
+        const dur = this.video ? this.video.duration : NaN;
+        return Number.isFinite(dur) && dur > 0 ? Math.min(target, dur) : target;
+    }
+
     seekRelative(seconds) {
         if (!this.video) return;
-        this.video.currentTime = Math.max(0, Math.min(this.video.duration || 0, this.video.currentTime + seconds));
+        this.video.currentTime = this.clampTime((this.video.currentTime || 0) + seconds);
         this.showHud('seek', `${seconds > 0 ? '+' : ''}${seconds}s`);
     }
 
@@ -854,46 +931,163 @@ class MXPlayer {
     }
 
     /**
-     * Subtitles file (.srt / .vtt) upload & live conversion
+     * Subtitles: local file upload (.srt / .vtt) & live conversion
      */
     async handleSubtitleUpload(e) {
-        const file = e.target.files[0];
+        const input = e && e.target;
+        const file = input && input.files && input.files[0];
         if (!file) return;
 
-        const text = await file.text();
-        let vttText = text;
-
-        // If SRT, convert to VTT
-        if (file.name.endsWith('.srt')) {
-            vttText = 'WEBVTT\n\n' + text
-                .replace(/(\d+:\d+:\d+),(\d+)/g, '$1.$2'); // comma to period
+        let text = '';
+        try {
+            text = await file.text();
+        } catch (err) {
+            window.app?.showToast('خواندن فایل زیرنویس ممکن نشد.');
+            if (input) input.value = '';
+            return;
         }
 
-        // Remove old track & revoke previous blob URL
+        const vttText = this.subtitlesToVtt(text);
+        if (!vttText) {
+            // The old code announced success for any file it could read, including
+            // .SRT/.ass/.txt picks it never converted — the track then failed to load
+            // silently while the toast claimed otherwise.
+            window.app?.showToast('این فایل زیرنویس معتبر نیست؛ فقط SRT یا VTT پذیرفته می‌شود.');
+            if (input) input.value = '';
+            return;
+        }
+
+        if (!this.attachSubtitleTrack(vttText, 'فارسی / سفارشی')) {
+            window.app?.showToast('افزودن زیرنویس ناموفق بود.');
+            if (input) input.value = '';
+            return;
+        }
+
+        window.app?.showToast('زیرنویس با موفقیت متصل شد!');
+        // Reset the picker, otherwise choosing the same file again fires no `change`
+        // and the user sees nothing happen.
+        if (input) input.value = '';
+    }
+
+    /**
+     * Normalise an SRT (or already-WebVTT) buffer into a valid WebVTT document.
+     *
+     * The previous one-liner ran a comma→dot regex only when the file name ended in
+     * `.srt`, so an `.SRT` / `.txt` / mislabelled pick got a blob with no `WEBVTT`
+     * header and the browser dropped the track. This version is content-sniffed,
+     * BOM/CRLF-safe, normalises `MM:SS,mmm` (WebVTT requires three fraction digits),
+     * strips SRT cue numbers and position tags, and returns '' for non-subtitles so
+     * the caller can say so instead of lying.
+     */
+    subtitlesToVtt(rawText) {
+        let text = String(rawText == null ? '' : rawText);
+        if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // UTF-8 BOM (Windows editors)
+        text = text.replace(/\r\n?/g, '\n');
+
+        // Already WebVTT: keep it, but drop stray blank lines before the signature —
+        // the parser requires WEBVTT to be the first line.
+        const sig = text.search(/WEBVTT/);
+        if (sig !== -1 && /^\s*$/.test(text.slice(0, sig))) return text.slice(sig);
+        if (text.indexOf('-->') === -1) return '';  // not a subtitle file at all
+
+        const normalizeStamp = (stamp) => {
+            const parts = stamp.replace(',', '.').split(':');
+            if (parts.length === 2) parts.unshift('00'); // MM:SS.mmm -> 00:MM:SS.mmm
+            const secPart = String(parts.pop() || '0');
+            const dot = secPart.indexOf('.');
+            const sec = dot === -1 ? secPart : secPart.slice(0, dot);
+            const frac = dot === -1 ? '' : secPart.slice(dot + 1);
+            const hh = String(parts[0] || '0').padStart(2, '0');
+            const mm = String(parts[1] || '0').padStart(2, '0');
+            return `${hh}:${mm}:${sec.padStart(2, '0')}.${(frac + '000').slice(0, 3)}`;
+        };
+
+        const TIMING = /^(\s*)((?:\d{1,3}:)?\d{1,2}:\d{2}[,.]\d{1,3})\s*-{1,2}>\s*((?:\d{1,3}:)?\d{1,2}:\d{2}[,.]\d{1,3})/;
+        const toTimingLine = (line) => {
+            const m = line.match(TIMING);
+            return m ? `${normalizeStamp(m[2])} --> ${normalizeStamp(m[3])}` : '';
+        };
+
+        const out = [];
+        let lastWasBlank = true;
+        const lines = text.split('\n');
+
+        for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].replace(/\s+$/, '');
+            if (!line.trim()) {
+                if (out.length && !lastWasBlank) {
+                    out.push('');
+                    lastWasBlank = true;
+                }
+                continue;
+            }
+
+            // SRT cue number: drop it when the next non-empty line is a timing line.
+            if (/^\d{1,6}$/.test(line.trim())) {
+                let j = i + 1;
+                while (j < lines.length && !lines[j].trim()) j++;
+                if (j < lines.length && TIMING.test(lines[j])) continue;
+            }
+
+            const timing = toTimingLine(line);
+            if (timing) {
+                if (out.length && !lastWasBlank) out.push('');
+                out.push(timing);
+                lastWasBlank = false;
+                continue;
+            }
+
+            if (!out.length) continue; // junk before the first cue
+            out.push(line);
+            lastWasBlank = false;
+        }
+
+        const body = out.join('\n').trim();
+        if (!body || body.indexOf('-->') === -1) return '';
+        return `WEBVTT\n\n${body}\n`;
+    }
+
+    /** Remove every <track> the player attached (it never adds any other kind). */
+    removeSubtitleTracks() {
+        if (!this.video) return;
+        const tracks = this.video.querySelectorAll('track');
+        for (let i = 0; i < tracks.length; i++) tracks[i].remove();
+    }
+
+    /**
+     * Attach converted WebVTT text as the active subtitle track.
+     * Revokes the previous blob, removes stale <track> elements, and enables the
+     * track that was just created — the old code enabled `textTracks[0]`, which is
+     * the previous track whenever one was still attached.
+     */
+    attachSubtitleTrack(vttText, label) {
+        if (!this.video) return false;
+
         if (this.currentSubtitleUrl) {
-            URL.revokeObjectURL(this.currentSubtitleUrl);
+            try { URL.revokeObjectURL(this.currentSubtitleUrl); } catch (e) {}
             this.currentSubtitleUrl = null;
         }
-
-        const oldTrack = this.video.querySelector('track');
-        if (oldTrack) oldTrack.remove();
+        this.removeSubtitleTracks();
 
         const blob = new Blob([vttText], { type: 'text/vtt' });
         this.currentSubtitleUrl = URL.createObjectURL(blob);
 
         const track = document.createElement('track');
         track.kind = 'subtitles';
-        track.label = 'فارسی / سفارشی';
+        track.label = label || 'فارسی';
         track.srclang = 'fa';
         track.src = this.currentSubtitleUrl;
         track.default = true;
 
         this.video.appendChild(track);
-        if (this.video.textTracks && this.video.textTracks[0]) {
-            this.video.textTracks[0].mode = 'showing';
-        }
 
-        window.app?.showToast('زیرنویس با موفقیت متصل شد!');
+        const textTracks = this.video.textTracks;
+        if (textTracks) {
+            for (let i = 0; i < textTracks.length; i++) textTracks[i].mode = 'disabled';
+        }
+        const own = track.track || (textTracks && textTracks[textTracks.length - 1]);
+        if (own) own.mode = 'showing';
+        return true;
     }
 
     openSubtitleSheet() {
@@ -958,21 +1152,31 @@ class MXPlayer {
             otherSources.forEach(src => {
                 const item = document.createElement('div');
                 item.className = 'mx-sub-quality-item';
-                const hasSub = src.isSubbed || /زیرنویس|hardsub/i.test(`${src.quality} ${src.url}`);
+                const qualityText = String(src.quality || 'کیفیت دیگر');
+                const hasSub = src.isSubbed || /زیرنویس|hardsub/i.test(`${qualityText} ${src.url || ''}`);
                 const badge = hasSub ? '<span style="font-size: 0.75rem; background: rgba(16, 185, 129, 0.2); color: #10b981; padding: 2px 6px; border-radius: 4px; margin-right: 0.4rem;">💬 زیرنویس چسبیده</span>' : '';
+
+                // app.js detectSourceQuality() already appends «🎥 نسخه پردهای» to the
+                // label. js/free-access.js then badges every `.mx-sub-quality-item`
+                // whose text matches /پرده/ as well, which showed the marker twice on
+                // the same row. free-access.js explicitly skips rows that are marked
+                // with data-mwri-screener, so mark ours when the label carries it.
+                if (/پرده/.test(`${qualityText} ${src.url || ''}`)) {
+                    item.setAttribute('data-mwri-screener', '1');
+                }
 
                 item.innerHTML = `
                     <div style="display: flex; align-items: center; gap: 0.4rem;">
-                        <span style="font-weight: 700; font-size: 0.85rem;">🎬 ${src.quality || 'کیفیت دیگر'}</span>
+                        <span style="font-weight: 700; font-size: 0.85rem;">🎬 ${this.escapeHtml(qualityText)}</span>
                         ${badge}
                     </div>
                     <button class="btn-primary" style="font-size: 0.78rem; padding: 0.3rem 0.8rem;">پخش این نسخه</button>
                 `;
 
-                item.querySelector('button').addEventListener('click', () => {
-                    const curTime = this.video.currentTime || 0;
+                item.querySelector('button')?.addEventListener('click', () => {
+                    const curTime = this.video ? (this.video.currentTime || 0) : 0;
                     this.play(this.currentMovie, src.url, src.quality, this.availableSources);
-                    this.video.currentTime = curTime;
+                    if (this.video) this.video.currentTime = curTime;
                     this.closeSubtitleSheet();
                 });
 
@@ -997,46 +1201,31 @@ class MXPlayer {
         if (sheet) sheet.classList.remove('active');
     }
 
-    removeSubtitle() {
+    removeSubtitle(options) {
+        const quiet = !!(options && options.quiet);
         if (this.currentSubtitleUrl) {
-            URL.revokeObjectURL(this.currentSubtitleUrl);
+            try { URL.revokeObjectURL(this.currentSubtitleUrl); } catch (e) {}
             this.currentSubtitleUrl = null;
         }
-        const oldTrack = this.video.querySelector('track');
-        if (oldTrack) oldTrack.remove();
-        window.app?.showToast('زیرنویس حذف شد.');
+        this.removeSubtitleTracks();
+        if (!quiet) window.app?.showToast('زیرنویس حذف شد.');
     }
 
     async loadSubtitleFromUrl(subUrl) {
+        if (!subUrl) return;
         try {
             window.app?.showToast('در حال بارگیری زیرنویس...');
             const proxyUrl = `/api/sub-proxy?url=${encodeURIComponent(subUrl)}`;
             const res = await fetch(proxyUrl);
-            if (!res.ok) throw new Error('دانلود زیرنویس ناموفق بود');
-            const text = await res.text();
-            let vttText = text;
-            if (!text.trim().startsWith('WEBVTT')) {
-                vttText = 'WEBVTT\n\n' + text.replace(/(\d+:\d+:\d+),(\d+)/g, '$1.$2');
-            }
-            this.removeSubtitle();
-            const blob = new Blob([vttText], { type: 'text/vtt' });
-            this.currentSubtitleUrl = URL.createObjectURL(blob);
-
-            const track = document.createElement('track');
-            track.kind = 'subtitles';
-            track.label = 'فارسی / آنلاین';
-            track.srclang = 'fa';
-            track.src = this.currentSubtitleUrl;
-            track.default = true;
-
-            this.video.appendChild(track);
-            if (this.video.textTracks && this.video.textTracks[0]) {
-                this.video.textTracks[0].mode = 'showing';
-            }
+            const body = await res.text().catch(() => '');
+            if (!res.ok) throw new Error(`sub-proxy HTTP ${res.status}`);
+            const vttText = this.subtitlesToVtt(body);
+            if (!vttText) throw new Error('response was not a subtitle file');
+            if (!this.attachSubtitleTrack(vttText, 'فارسی / آنلاین')) throw new Error('video element missing');
             window.app?.showToast('زیرنویس آنلاین با موفقیت متصل شد!');
         } catch (e) {
             console.error('Subtitle URL load failed:', e);
-            window.app?.showToast('خطا در بارگیری لینک زیرنویس.');
+            window.app?.showToast('خطا در بارگیری لینک زیرنویس (فایل SRT/VTT معتبر نبود).');
         }
     }
 
@@ -1061,11 +1250,17 @@ class MXPlayer {
         if (banner && text) {
             text.textContent = `مایلید فیلم را از دقیقه ${this.formatTime(time)} ادامه دهید؟`;
             banner.classList.add('show');
-            setTimeout(() => this.hideResumeBanner(), 8000);
+            // Keep the timer id: a stale 8s timer from the previous movie used to
+            // hide the banner of the movie that was just opened.
+            clearTimeout(this.resumeTimer);
+            this.resumeTimer = setTimeout(() => this.hideResumeBanner(), 8000);
         }
     }
 
     hideResumeBanner() {
+        clearTimeout(this.resumeTimer);
+        this.resumeTimer = null;
+        this.savedResumeTime = 0;
         const banner = document.getElementById('mx-resume-banner');
         if (banner) banner.classList.remove('show');
     }
@@ -1115,11 +1310,16 @@ class MXPlayer {
 
     updateBuffered() {
         if (!this.video || !this.video.buffered || this.video.buffered.length === 0) return;
-        const bufferedEnd = this.video.buffered.end(this.video.buffered.length - 1);
-        const dur = this.video.duration || 1;
-        const percent = (bufferedEnd / dur) * 100;
-        const bufBar = document.getElementById('mx-buffered-bar');
-        if (bufBar) bufBar.style.width = `${percent}%`;
+        try {
+            const bufferedEnd = this.video.buffered.end(this.video.buffered.length - 1);
+            const dur = this.video.duration || 1;
+            const percent = (bufferedEnd / dur) * 100;
+            const bufBar = document.getElementById('mx-buffered-bar');
+            if (bufBar) bufBar.style.width = `${percent}%`;
+        } catch (err) {
+            // Chromium can throw IndexSizeError when the range list shrank between
+            // the length check and end() (e.g. after a source switch).
+        }
     }
 
     onLoadedMetadata() {
@@ -1154,9 +1354,10 @@ class MXPlayer {
 
         const src = this.currentSource || '';
         const isAndroid = /android/i.test(navigator.userAgent);
-        const mxIntent = `intent:${src}#Intent;package=com.mxtech.videoplayer.ad;type=video/*;end`;
-        const vlcUri = `vlc://${src}`;
-        const defaultIntent = `intent:${src}#Intent;action=android.intent.action.VIEW;type=video/*;end`;
+        const attr = this.escapeAttr;
+        const mxIntent = attr(`intent:${src}#Intent;package=com.mxtech.videoplayer.ad;type=video/*;end`);
+        const vlcUri = attr(`vlc://${src}`);
+        const defaultIntent = attr(`intent:${src}#Intent;action=android.intent.action.VIEW;type=video/*;end`);
 
         const actionWrap = document.getElementById('mx-error-actions-wrap');
         if (actionWrap) {
@@ -1172,7 +1373,7 @@ class MXPlayer {
                 <a href="${vlcUri}" class="btn-primary" style="font-size: 0.85rem; padding: 0.5rem 1rem; display: inline-flex; align-items: center; gap: 0.4rem; background: #e05d00;">
                     <span>🔶</span> پخش در VLC Player
                 </a>
-                <a href="${src}" id="mx-error-download-btn" class="btn-secondary" target="_blank" rel="noopener noreferrer" style="font-size: 0.85rem; padding: 0.5rem 1rem; display: inline-flex; align-items: center; gap: 0.4rem;">
+                <a href="${attr(src)}" id="mx-error-download-btn" class="btn-secondary" target="_blank" rel="noopener noreferrer" style="font-size: 0.85rem; padding: 0.5rem 1rem; display: inline-flex; align-items: center; gap: 0.4rem;">
                     <span>⬇️</span> دانلود مستقیم فایل
                 </a>
                 <button id="mx-error-copy-btn" class="btn-secondary" style="font-size: 0.85rem; padding: 0.5rem 1rem;">
@@ -1259,6 +1460,24 @@ class MXPlayer {
         } else {
             this.showControls();
         }
+    }
+
+    /** Escape a value that is interpolated into an HTML attribute. */
+    escapeAttr(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
+    /** Escape a value that is interpolated into HTML text. */
+    escapeHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
     }
 
     formatTime(seconds) {

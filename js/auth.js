@@ -10,25 +10,43 @@ class AuthManager {
     constructor() {
         this.STORAGE_SESSION_KEY = 'cinemahub_active_session';
         this.STORAGE_TOKEN_KEY = 'mwri_d1_session_token';
-        this.sessionToken = localStorage.getItem(this.STORAGE_TOKEN_KEY) || null;
+        // localStorage access can throw (blocked storage / private mode). A throw here would
+        // abort this module and leave window.authManager undefined for the whole site.
+        try {
+            this.sessionToken = localStorage.getItem(this.STORAGE_TOKEN_KEY) || null;
+        } catch (e) {
+            this.sessionToken = null;
+        }
+        // Bumped on every auth state change so an in-flight /api/auth/me response can never
+        // overwrite a newer login/logout that happened while the request was pending.
+        this._sessionEpoch = 0;
         this.currentUser = this.loadSession();
         // Sync with Cloudflare D1 Cloud (will set HttpOnly session cookie automatically)
         this.syncCloudSession();
     }
 
     async syncCloudSession() {
+        const epochAtStart = this._sessionEpoch || 0;
         try {
             const headers = {};
             if (this.sessionToken) {
                 headers['Authorization'] = 'Bearer ' + this.sessionToken;
             }
-            const res = await fetch('/api/auth/me', {
+            const res = await this.safeFetch('/api/auth/me', {
                 credentials: 'same-origin',
                 headers
             });
+            const data = res.ok ? await this.readJson(res) : null;
+            // A login/logout/toggle finished while this request was pending: its result is stale.
+            if (epochAtStart !== (this._sessionEpoch || 0)) return;
             if (res.ok) {
-                const data = await res.json();
-                if (data.user) {
+                if (data && data.user) {
+                    const cached = (this.currentUser && String(this.currentUser.id) === String(data.user.id))
+                        ? this.currentUser
+                        : null;
+                    // /api/auth/me does not return `lists`, so falling back to [] used to erase the
+                    // user's cached favorites/watched/watch-later on every page load.
+                    const serverLists = (data && data.lists) || null;
                     this.currentUser = {
                         ...data.user,
                         username: data.user.username || data.user.name,
@@ -38,11 +56,13 @@ class AuthManager {
                         subscription_plan: data.user.subscription_plan || null,
                         subscription_expires_at: data.user.subscription_expires_at || null,
                         is_blocked: data.user.is_blocked || 0,
-                        favorites: data.lists?.favorites || [],
-                        watched: data.lists?.watched || [],
-                        watchLater: data.lists?.watchLater || []
+                        favorites: (serverLists && serverLists.favorites) || (cached && cached.favorites) || [],
+                        watched: (serverLists && serverLists.watched) || (cached && cached.watched) || [],
+                        watchLater: (serverLists && serverLists.watchLater) || (cached && cached.watchLater) || []
                     };
-                    localStorage.setItem(this.STORAGE_SESSION_KEY, JSON.stringify(this.currentUser));
+                    try {
+                        localStorage.setItem(this.STORAGE_SESSION_KEY, JSON.stringify(this.currentUser));
+                    } catch (e) {}
                     // Safely clean up legacy storage now that cookie is established
                     try {
                         localStorage.removeItem(this.STORAGE_TOKEN_KEY);
@@ -75,6 +95,32 @@ class AuthManager {
         return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
     }
 
+    /**
+     * fetch() wrapper: a dropped connection must never reach the UI as "TypeError: Failed to fetch".
+     */
+    async safeFetch(url, options) {
+        try {
+            return await fetch(url, options);
+        } catch (e) {
+            throw new Error('خطا در ارتباط با سرور. لطفاً اتصال اینترنت خود را بررسی کرده و مجدداً تلاش فرمایید.');
+        }
+    }
+
+    /**
+     * res.json() wrapper: HTML/empty bodies (502/503 pages, captive portals, proxies) must never
+     * reach the UI as "SyntaxError: Unexpected token '<' in JSON at position 0". 5xx bodies are
+     * discarded because they contain raw server/internal error text.
+     */
+    async readJson(res) {
+        if (!res) return {};
+        if (res.status >= 500) return {};
+        try {
+            return await res.json();
+        } catch (e) {
+            throw new Error('پاسخ سرور قابل خواندن نبود. لطفاً مجدداً تلاش فرمایید.');
+        }
+    }
+
     loadSession() {
         try {
             const raw = localStorage.getItem(this.STORAGE_SESSION_KEY);
@@ -85,6 +131,7 @@ class AuthManager {
     }
 
     saveActiveSession(user) {
+        this._sessionEpoch = (this._sessionEpoch || 0) + 1;
         this.currentUser = user;
         try {
             if (user) {
@@ -169,13 +216,13 @@ class AuthManager {
         }
 
         try {
-            const res = await fetch('/api/auth/send-otp', {
+            const res = await this.safeFetch('/api/auth/send-otp', {
                 credentials: 'same-origin',
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             });
-            const data = await res.json();
+            const data = await this.readJson(res);
             if (!res.ok) {
                 throw new Error(data.error || (isPhone ? 'خطا در ارسال پیامک کد تایید.' : 'خطا در ارسال کد تایید ایمیل.'));
             }
@@ -222,13 +269,13 @@ class AuthManager {
         }
 
         try {
-            const res = await fetch('/api/auth/verify-otp', {
+            const res = await this.safeFetch('/api/auth/verify-otp', {
                 credentials: 'same-origin',
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(payload)
             });
-            const data = await res.json();
+            const data = await this.readJson(res);
             if (!res.ok) {
                 throw new Error(data.error || 'کد تایید وارد شده نامعتبر یا منقضی است.');
             }
@@ -283,13 +330,13 @@ class AuthManager {
         }
 
         try {
-            const res = await fetch('/api/auth/register', {
+            const res = await this.safeFetch('/api/auth/register', {
                 credentials: 'same-origin',
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ phone: cleanPhone, password, username })
             });
-            const data = await res.json();
+            const data = await this.readJson(res);
             if (!res.ok) {
                 throw new Error(data.error || 'خطا در ثبت‌نام با شماره موبایل');
             }
@@ -343,13 +390,13 @@ class AuthManager {
 
         // Try Cloudflare D1 SQL API
         try {
-            const res = await fetch('/api/auth/register', {
+            const res = await this.safeFetch('/api/auth/register', {
                 credentials: 'same-origin',
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ username, email, password })
             });
-            const data = await res.json();
+            const data = await this.readJson(res);
             if (!res.ok) {
                 throw new Error(data.error || 'خطا در ثبت نام');
             }
@@ -398,13 +445,13 @@ class AuthManager {
         }
 
         try {
-            const res = await fetch('/api/auth/login', {
+            const res = await this.safeFetch('/api/auth/login', {
                 credentials: 'same-origin',
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ identifier: cleanIdentifier, password })
             });
-            const data = await res.json();
+            const data = await this.readJson(res);
             if (!res.ok) {
                 throw new Error(data.error || 'خطا در ورود به حساب');
             }
@@ -415,7 +462,7 @@ class AuthManager {
             // Fetch cloud lists
             let lists = { favorites: [], watched: [], watchLater: [] };
             try {
-                const meRes = await fetch('/api/auth/me', {
+                const meRes = await this.safeFetch('/api/auth/me', {
                 credentials: 'same-origin',
                     headers: { 'Authorization': 'Bearer ' + data.token }
                 });
@@ -457,14 +504,14 @@ class AuthManager {
             throw new Error('لطفاً نام کاربری یا ایمیل خود را وارد کنید.');
         }
 
-        const res = await fetch('/api/auth/reset-password/send-code', {
+        const res = await this.safeFetch('/api/auth/reset-password/send-code', {
                 credentials: 'same-origin',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ identifier: cleanIdentifier })
         });
 
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) {
             throw new Error(data.error || 'خطا در ارسال کد تایید بازیابی');
         }
@@ -490,7 +537,7 @@ class AuthManager {
             throw new Error('رمز عبور جدید باید حداقل ۴ کاراکتر باشد.');
         }
 
-        const res = await fetch('/api/auth/reset-password/confirm', {
+        const res = await this.safeFetch('/api/auth/reset-password/confirm', {
                 credentials: 'same-origin',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -501,7 +548,7 @@ class AuthManager {
             })
         });
 
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) {
             throw new Error(data.error || 'خطا در تغییر رمز عبور');
         }
@@ -512,7 +559,7 @@ class AuthManager {
         // Fetch cloud lists if any
         let lists = { favorites: [], watched: [], watchLater: [] };
         try {
-            const meRes = await fetch('/api/auth/me', {
+            const meRes = await this.safeFetch('/api/auth/me', {
                 credentials: 'same-origin',
                 headers: { 'Authorization': 'Bearer ' + data.token }
             });
@@ -548,7 +595,7 @@ class AuthManager {
     hasActiveSubscription() {
         if (!this.currentUser) return false;
         if (this.currentUser.role === 'admin') return true;
-        if (this.currentUser.is_blocked === 1) return false;
+        if (this.isBlocked()) return false;
         if (this.currentUser.subscription_status !== 'active') return false;
         if (this.currentUser.subscription_expires_at) {
             return new Date(this.currentUser.subscription_expires_at).getTime() > Date.now();
@@ -561,17 +608,20 @@ class AuthManager {
     }
 
     isBlocked() {
-        return !!(this.currentUser && this.currentUser.is_blocked === 1);
+        // Accept 1 / true / "1": a blocked account must stay blocked no matter how D1/JSON
+        // serialises the flag (the free-access campaign wrapper relies on this check).
+        const flag = this.currentUser ? this.currentUser.is_blocked : 0;
+        return flag === 1 || flag === true || flag === '1';
     }
 
     async validateDiscount(code, plan) {
-        const res = await fetch('/api/discounts/validate', {
+        const res = await this.safeFetch('/api/discounts/validate', {
                 credentials: 'same-origin',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ code, plan })
         });
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) {
             throw new Error(data.error || 'کد تخفیف نامعتبر است.');
         }
@@ -587,13 +637,13 @@ class AuthManager {
         const resolvedType = isPhone ? 'phone' : 'email';
         const cleanTarget = isPhone ? this.normalizePhone(rawTarget) : rawTarget.toLowerCase();
 
-        const res = await fetch('/api/user/link/send-otp', {
+        const res = await this.safeFetch('/api/user/link/send-otp', {
             credentials: 'same-origin',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ type: resolvedType, target: cleanTarget })
         });
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) {
             throw new Error(data.error || 'خطا در ارسال کد تایید اتصال حساب');
         }
@@ -614,13 +664,13 @@ class AuthManager {
             throw new Error('لطفاً کد تایید را کامل وارد فرمایید.');
         }
 
-        const res = await fetch('/api/user/link/verify', {
+        const res = await this.safeFetch('/api/user/link/verify', {
             credentials: 'same-origin',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ type: resolvedType, target: cleanTarget, code: cleanCode })
         });
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) {
             throw new Error(data.error || 'خطا در تایید کد و اتصال حساب');
         }
@@ -645,25 +695,25 @@ class AuthManager {
 
     // Admin helper endpoints
     async adminGetUsers() {
-        if (!this.sessionToken) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
-        const res = await fetch('/api/admin/users', {
+        if (!this.isAdmin()) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
+        const res = await this.safeFetch('/api/admin/users', {
                 credentials: 'same-origin',
             headers: { 'Authorization': 'Bearer ' + this.sessionToken }
         });
         if (!res.ok) {
-            const errData = await res.json().catch(() => ({}));
+            const errData = await this.readJson(res).catch(() => ({}));
             throw new Error(errData.error || 'خطا در ارتباط با سرور: ' + res.status);
         }
-        const data = await res.json();
+        const data = await this.readJson(res);
         return data.users || [];
     }
 
     async adminUserAction(userId, action, extra = {}) {
-        if (!this.sessionToken) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
+        if (!this.isAdmin()) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
         const payload = typeof extra === 'object' 
             ? { userId, action, ...extra } 
             : { userId, action, durationMonths: extra };
-        const res = await fetch('/api/admin/users/action', {
+        const res = await this.safeFetch('/api/admin/users/action', {
                 credentials: 'same-origin',
             method: 'POST',
             headers: { 
@@ -673,27 +723,27 @@ class AuthManager {
             body: JSON.stringify(payload)
         });
         if (!res.ok) {
-            const errData = await res.json().catch(() => ({}));
+            const errData = await this.readJson(res).catch(() => ({}));
             throw new Error(errData.error || 'خطا در اعمال عملیات: ' + res.status);
         }
-        const data = await res.json();
+        const data = await this.readJson(res);
         return data;
     }
 
     async adminGetDiscounts() {
-        if (!this.sessionToken) throw new Error('Unauthorized');
-        const res = await fetch('/api/admin/discounts', {
+        if (!this.isAdmin()) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
+        const res = await this.safeFetch('/api/admin/discounts', {
                 credentials: 'same-origin',
             headers: { 'Authorization': 'Bearer ' + this.sessionToken }
         });
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) throw new Error(data.error || 'خطا در دریافت کدهای تخفیف');
         return data.discounts || [];
     }
 
     async adminCreateDiscount(payload) {
-        if (!this.sessionToken) throw new Error('Unauthorized');
-        const res = await fetch('/api/admin/discounts/create', {
+        if (!this.isAdmin()) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
+        const res = await this.safeFetch('/api/admin/discounts/create', {
                 credentials: 'same-origin',
             method: 'POST',
             headers: { 
@@ -702,14 +752,14 @@ class AuthManager {
             },
             body: JSON.stringify(payload)
         });
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) throw new Error(data.error || 'خطا در ایجاد کد تخفیف');
         return data;
     }
 
     async adminDeleteDiscount(id) {
-        if (!this.sessionToken) throw new Error('Unauthorized');
-        const res = await fetch('/api/admin/discounts/delete', {
+        if (!this.isAdmin()) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
+        const res = await this.safeFetch('/api/admin/discounts/delete', {
                 credentials: 'same-origin',
             method: 'POST',
             headers: { 
@@ -718,14 +768,14 @@ class AuthManager {
             },
             body: JSON.stringify({ id })
         });
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) throw new Error(data.error || 'خطا در حذف کد تخفیف');
         return data;
     }
 
     async adminChangeCredentials(newUsername, newPassword, newEmail = '') {
-        if (!this.sessionToken) throw new Error('Unauthorized');
-        const res = await fetch('/api/admin/change-credentials', {
+        if (!this.isAdmin()) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
+        const res = await this.safeFetch('/api/admin/change-credentials', {
                 credentials: 'same-origin',
             method: 'POST',
             headers: { 
@@ -734,14 +784,14 @@ class AuthManager {
             },
             body: JSON.stringify({ newUsername, newPassword, newEmail })
         });
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) throw new Error(data.error || 'خطا در تغییر مشخصات مدیر');
         return data;
     }
 
     async adminSendTelegramRecommendation(movieId = null) {
-        if (!this.sessionToken) throw new Error('Unauthorized');
-        const res = await fetch('/api/admin/telegram/send', {
+        if (!this.isAdmin()) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
+        const res = await this.safeFetch('/api/admin/telegram/send', {
                 credentials: 'same-origin',
             method: 'POST',
             headers: { 
@@ -750,14 +800,14 @@ class AuthManager {
             },
             body: JSON.stringify({ movieId })
         });
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) throw new Error(data.error || data.message || 'خطا در ارسال به تلگرام');
         return data;
     }
 
     async adminSendTelegramNews(force = true) {
-        if (!this.sessionToken) throw new Error('Unauthorized');
-        const res = await fetch('/api/admin/telegram/send-news', {
+        if (!this.isAdmin()) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
+        const res = await this.safeFetch('/api/admin/telegram/send-news', {
                 credentials: 'same-origin',
             method: 'POST',
             headers: { 
@@ -766,14 +816,14 @@ class AuthManager {
             },
             body: JSON.stringify({ force })
         });
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) throw new Error(data.error || data.message || 'خطا در ارسال خبر به تلگرام');
         return data;
     }
 
     async adminRunTelegramAutopilot() {
-        if (!this.sessionToken) throw new Error('Unauthorized');
-        const res = await fetch('/api/admin/telegram/autopilot-run', {
+        if (!this.isAdmin()) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
+        const res = await this.safeFetch('/api/admin/telegram/autopilot-run', {
                 credentials: 'same-origin',
             method: 'POST',
             headers: { 
@@ -781,18 +831,18 @@ class AuthManager {
                 'Authorization': 'Bearer ' + this.sessionToken 
             }
         });
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) throw new Error(data.error || data.message || 'خطا در اجرای اتوپایلوت');
         return data;
     }
 
     async adminGetTelegramStatus() {
-        if (!this.sessionToken) throw new Error('Unauthorized');
-        const res = await fetch('/api/admin/telegram/status', {
+        if (!this.isAdmin()) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
+        const res = await this.safeFetch('/api/admin/telegram/status', {
                 credentials: 'same-origin',
             headers: { 'Authorization': 'Bearer ' + this.sessionToken }
         });
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) throw new Error(data.error || 'خطا در دریافت وضعیت ربات');
         return data;
     }
@@ -801,11 +851,13 @@ class AuthManager {
      * Request an online BitPay payment URL for a subscription plan
      */
     async requestPayment(planKey, discountCode = '') {
-        if (!this.sessionToken) {
+        // Cookie-only sessions have no in-memory token after the first /me; gate on the session,
+        // not on the token, or a logged-in user is told to log in after a page refresh.
+        if (!this.isLoggedIn()) {
             throw new Error('برای خرید اشتراک ابتدا باید وارد حساب کاربری خود شوید.');
         }
 
-        const res = await fetch('/api/pay/request', {
+        const res = await this.safeFetch('/api/pay/request', {
                 credentials: 'same-origin',
             method: 'POST',
             headers: {
@@ -818,7 +870,7 @@ class AuthManager {
             })
         });
 
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) {
             throw new Error(data.error || 'خطا در ارتباط با درگاه پرداخت.');
         }
@@ -826,12 +878,12 @@ class AuthManager {
     }
 
     async adminGetPayments() {
-        if (!this.sessionToken) throw new Error('Unauthorized');
-        const res = await fetch('/api/admin/payments', {
+        if (!this.isAdmin()) throw new Error('دسترسی غیرمجاز. لطفاً با حساب مدیریت وارد شوید.');
+        const res = await this.safeFetch('/api/admin/payments', {
                 credentials: 'same-origin',
             headers: { 'Authorization': 'Bearer ' + this.sessionToken }
         });
-        const data = await res.json();
+        const data = await this.readJson(res);
         if (!res.ok) throw new Error(data.error || 'خطا در دریافت لیست تراکنش‌ها');
         return data.payments || [];
     }
@@ -848,7 +900,14 @@ class AuthManager {
             }).catch(() => {});
         }
         this.sessionToken = null;
-        
+        // Drop the token and the legacy stores here as well: syncCloudSession only removes them
+        // on a successful /me, so after an offline/failed logout the token used to survive in
+        // localStorage and the next page load silently restored the session.
+        try {
+            localStorage.removeItem(this.STORAGE_TOKEN_KEY);
+            localStorage.removeItem('mwri_local_users');
+            localStorage.removeItem('cinemahub_registered_users');
+        } catch (e) {}
         this.saveActiveSession(null);
     }
 
@@ -882,18 +941,18 @@ class AuthManager {
         this.currentUser[listName] = list;
         this.saveActiveSession(this.currentUser);
 
-        // Sync to D1
+        // Sync to D1. The HttpOnly cookie is enough after the first /me, so do not gate the
+        // request on the in-memory token (it is null on every page load after that first sync).
+        const listHeaders = { 'Content-Type': 'application/json' };
         if (this.sessionToken) {
-            fetch('/api/user/lists/toggle', {
-                credentials: 'same-origin',
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': 'Bearer ' + this.sessionToken
-                },
-                body: JSON.stringify({ listName, item })
-            }).catch(() => {});
+            listHeaders['Authorization'] = 'Bearer ' + this.sessionToken;
         }
+        fetch('/api/user/lists/toggle', {
+            credentials: 'same-origin',
+            method: 'POST',
+            headers: listHeaders,
+            body: JSON.stringify({ listName, item })
+        }).catch(() => {});
 
         window.dispatchEvent(new CustomEvent('list:change', { 
             detail: { listName, itemId: item.id, added, user: this.currentUser } 

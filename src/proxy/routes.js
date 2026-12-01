@@ -19,6 +19,7 @@
  */
 
 import { isAuthorizedClientRequestWithEnv, validateProxyEndpoint } from '../utils/security.js';
+import { ensureUtf8Charset } from '../utils/cors.js';
 import { isAllowedStreamUrl, isAllowedImageUrl } from '../utils/helpers.js';
 import { getClientIp } from '../auth/rateLimiter.js';
 import { getAuthUser } from '../auth/session.js';
@@ -425,6 +426,10 @@ export async function handleProxyRoute(request, env, ctx) {
                 newHeaders.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, Range, X-Session-Token');
                 newHeaders.set('Cache-Control', 'public, max-age=3600, s-maxage=3600');
 
+                // Upstream APIs usually send `application/json` without a charset;
+                // label it UTF-8 so non-browser clients decode Persian titles right.
+                ensureUtf8Charset(newHeaders);
+
                 const contentType = upstreamResponse.headers.get('content-type') || '';
                 if (contentType.includes('application/json')) {
                     let text = await upstreamResponse.text();
@@ -718,8 +723,35 @@ export async function handleProxyRoute(request, env, ctx) {
             streamHeaders.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
             streamHeaders.set('Access-Control-Allow-Headers', 'Range, Content-Type, Authorization');
             streamHeaders.set('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges');
-            streamHeaders.set('Accept-Ranges', 'bytes');
             streamHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+
+            // Only advertise the media contract when the origin actually served media.
+            //
+            // An unreachable origin answers with an HTML body (nginx 403) or a
+            // Cloudflare 530 page. The old code copied that body but relabelled it as
+            // `video/x-matroska` / `video/mp4` and promised `Accept-Ranges: bytes`,
+            // so the player received garbage that looked like a media stream and the
+            // UI could only say "codec error". Fail honestly instead: a short generic
+            // text body, no media headers, no upstream URL or host.
+            const isMediaOk = mediaResponse.status === 200 || mediaResponse.status === 206;
+
+            if (!isMediaOk) {
+                // Drain the upstream body so the connection can be reused.
+                try {
+                    await mediaResponse.body?.cancel();
+                } catch (e) {
+                    /* nothing to do */
+                }
+                return apiJson(
+                    {
+                        error:
+                            'پخش این رسانه در حال حاضر امکان‌پذیر نیست (پاسخ نامعتبر از سرور محتوا).'
+                    },
+                    502
+                );
+            }
+
+            streamHeaders.set('Accept-Ranges', 'bytes');
 
             // Eliminate 'attachment' so browsers stream video inline rather than downloading
             streamHeaders.delete('content-disposition');

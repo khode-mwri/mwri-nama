@@ -5,6 +5,7 @@
 
 import { ensureD1 } from './src/db/index.js';
 import { handleCorsPreflight, applySecurityHeaders, jsonResponse } from './src/utils/cors.js';
+import { escapeHtml } from './src/utils/security.js';
 import { 
     handleSendOtp, 
     handleVerifyOtp, 
@@ -148,12 +149,29 @@ export default {
             const contentType = assetResponse.headers.get('content-type') || '';
             if (contentType.includes('text/html')) {
                 let html = await assetResponse.text();
-                const movieId = url.searchParams.get('m') || url.searchParams.get('movie');
+                // `m`/`movie` and `title` come straight from the (shareable) query
+                // string, so they are attacker-controlled. Keep only digits for the
+                // id, decode the title defensively, and HTML-escape it before it is
+                // interpolated into the SSR tags below: unescaped,
+                // `/?m=1&title=</title><script>…</script>` was reflected XSS on
+                // mwri.app (and `x" accesskey="x` broke out of the meta attribute).
+                const rawMovieId = url.searchParams.get('m') || url.searchParams.get('movie');
+                const movieId = rawMovieId ? String(rawMovieId).replace(/[^0-9]/g, '').slice(0, 12) : '';
                 const titleParam = url.searchParams.get('title');
                 const tabParam = url.searchParams.get('tab');
 
                 if (movieId) {
-                    const cleanTitle = titleParam ? decodeURIComponent(titleParam).trim() : 'فیلم و سریال';
+                    let decodedTitle = '';
+                    if (titleParam) {
+                        // decodeURIComponent throws URIError on malformed input
+                        // (`?title=%E0%A4%A`) — that used to crash the whole page.
+                        try {
+                            decodedTitle = decodeURIComponent(String(titleParam)).trim();
+                        } catch (e) {
+                            decodedTitle = '';
+                        }
+                    }
+                    const cleanTitle = escapeHtml(decodedTitle.slice(0, 120)) || 'فیلم و سریال';
                     const movieTitleTag = `<title>دانلود و تماشای فیلم ${cleanTitle} با زیرنویس و دوبله فارسی | موری فلیکس</title>`;
                     const movieDescTag = `<meta name="description" content="دانلود رایگان و تماشای آنلاین فیلم ${cleanTitle} با بالاترین کیفیت، لینک مستقیم، پخش آنلاین بدون قطعی و زیرنویس فارسی در موری فلیکس (MwriFlix).">`;
                     const canonicalTag = `<link rel="canonical" href="https://mwri.app/?m=${movieId}">`;
@@ -186,6 +204,11 @@ export default {
                 }
 
                 const newHeaders = new Headers(assetResponse.headers);
+                // Always label the HTML as UTF-8: a bare `Content-Type: text/html`
+                // makes curl / PowerShell / scrapers decode the Persian page as
+                // Latin-1 (UTF-8 bytes rendered as accented Latin letters), which is
+                // the classic mojibake of this site.
+                newHeaders.set('Content-Type', 'text/html; charset=utf-8');
                 newHeaders.set('Cache-Control', 'public, max-age=0, must-revalidate');
                 applySecurityHeaders(newHeaders, true);
                 return new Response(html, {

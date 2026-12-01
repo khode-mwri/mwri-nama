@@ -5,13 +5,20 @@
  * The built-in banner blames MKV for every playback failure. In practice the
  * dominant cause is different: the media origins only answer Iranian IPs, while
  * the Cloudflare Worker that proxies them runs outside Iran, so `/api/stream`
- * answers 502 with the origin's own Persian message. The browser also refuses
- * http:// media on an https:// page (mixed content). Telling the user "MKV"
- * in those cases sends them to a dead end.
+ * answers 502 with the origin's own Persian message. `/api/stream` also needs a
+ * logged-in session and answers 401 (Persian JSON) otherwise.
  *
- * This file does not try to make unsupported files play. It inspects the failing
- * source and relabels the banner with the real reason plus the one action that
- * actually works (download the file / watch it in the app).
+ * This file does not try to make unsupported files play. It inspects the request
+ * the player actually made and relabels the banner with the real reason plus the
+ * one action that works (log in / download the file / watch it in the app).
+ *
+ * Fixed 1405/09: this used to HEAD `player.currentSource`, i.e. the raw catalog
+ * URL. Every catalog URL is `http://<iran-only host>`, so from an https page that
+ * request is either mixed content (MIXED) or a cross-origin CORS failure
+ * (NETWORK): the UNREACHABLE case this file was written for could never be
+ * reached. It now probes the same same-origin `/api/stream?url=…` request the
+ * <video> element used (Range: bytes=0-1, response body aborted), so the proxy's
+ * status code and Persian error body are what get reported.
  *
  * Loaded after player.min.js and app.min.js; patches window.mxPlayer.onError.
  */
@@ -20,6 +27,14 @@
 
   // Landing page for the Android app (uses the site itself when the page exists).
   var APP_LANDING = '/app';
+
+  // One probe per source per few seconds: the video 'error' event fires twice
+  // (proxy attempt + direct fallback) for a single failure.
+  var PROBE_CACHE_MS = 4000;
+  // A dead media origin can leave /api/stream waiting on the upstream fetch for
+  // ~30s; the banner must not stay on "line broken" that long.
+  var PROBE_TIMEOUT_MS = 6000;
+  var probeCache = {};
 
   function ready(fn) {
     if (document.readyState === 'loading') {
@@ -41,45 +56,177 @@
   }
 
   /**
+   * Extract a *useful* sentence from an error body: the JSON `{error}` message,
+   * otherwise the body with HTML tags stripped. Non-Persian noise (Cloudflare
+   * "error code: 1016", an nginx 403 page) is dropped rather than pasted into a
+   * Persian banner.
+   */
+  function messageFromBody(body) {
+    var raw = String(body || '');
+    if (!raw) return '';
+
+    var text = '';
+    try {
+      var parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.error === 'string') text = parsed.error;
+    } catch (e) {}
+    if (!text) {
+      text = raw.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' ');
+    }
+    text = shortMessage(text);
+    return /[\u0600-\u06FF]/.test(text) ? text : '';
+  }
+
+  /** The source URL as the player received it (raw catalog URL, http://…). */
+  function playerSource(player) {
+    var src = (player && player.currentSource) || '';
+    if (src) return String(src);
+    var video = player && player.video;
+    var current = (video && video.src) || '';
+    return /^blob:/i.test(current) ? '' : current;
+  }
+
+  /**
+   * Same-origin URL for the stream request the <video> element made.
+   * js/player.js passes the session as `?token=` because the media element cannot
+   * send an Authorization header; repeating that here keeps the probe's auth
+   * identical to the playback attempt.
+   */
+  function streamProbeUrl(source) {
+    if (!/^https?:\/\//i.test(source || '')) return '';
+    var token = '';
+    try {
+      token = (window.authManager && window.authManager.sessionToken) || '';
+    } catch (e) {}
+    var url = '/api/stream?url=' + encodeURIComponent(source);
+    return token ? url + '&token=' + encodeURIComponent(token) : url;
+  }
+
+  function categorize(status, contentType, body) {
+    var raw = String(body || '').replace(/\s+/g, ' ').trim();
+
+    if (status === 401) return { code: 'LOGIN', detail: messageFromBody(body) };
+    if (status === 429) return { code: 'RATELIMIT', detail: messageFromBody(body) };
+    // Our own guard answers plain text "Access Denied: …" (hotlink / host not on
+    // the media whitelist). An origin's own 403 (nginx) is forwarded with the media
+    // Content-Type and is really the reachability problem, so it is not BLOCKED.
+    if (status === 403 && /^access denied/i.test(raw)) return { code: 'BLOCKED', detail: messageFromBody(body) };
+    if (status >= 200 && status < 300) {
+      if (contentType.indexOf('matroska') !== -1) return { code: 'MKV', detail: contentType };
+      return { code: 'CODEC', detail: contentType || 'HTTP ' + status };
+    }
+    // Everything else is the upstream origin failing behind the proxy: our 502 JSON,
+    // the origin's nginx 403, or Cloudflare's 522/530 pages.
+    return { code: 'UNREACHABLE', detail: messageFromBody(body) };
+  }
+
+  /**
    * Resolves to one of:
-   *   MIXED        – http:// source on an https:// page (browser blocks it)
-   *   UNREACHABLE  – the proxy/origin answered with an error status
+   *   LOGIN        – /api/stream answered 401: no session (player needs a login)
+   *   RATELIMIT    – /api/stream answered 429: per-IP stream budget hit
+   *   BLOCKED      – /api/stream answered 403: host/hotlink guard refused it
+   *   UNREACHABLE  – the proxy answered an error (502 = origin unreachable)
    *   MKV          – reachable, but served as Matroska
    *   CODEC        – reachable and playable in theory, browser refused the codec
-   *   NETWORK      – the request itself failed
+   *   MIXED        – http:// source on an https:// page the browser blocks
+   *   NETWORK      – the probe request itself failed
    *   UNKNOWN      – nothing to inspect
    */
-  function diagnose(source) {
+  function diagnose(source, videoErrorCode) {
+    // MEDIA_ERR_DECODE: the source was fine, the browser failed mid-decode.
+    if (videoErrorCode === 3) return Promise.resolve({ code: 'CODEC', detail: '' });
+
+    var probeUrl = streamProbeUrl(source);
+    if (probeUrl) return probeStream(probeUrl);
+
+    if (isMixedContent(source)) return Promise.resolve({ code: 'MIXED', detail: '' });
     if (!source) return Promise.resolve({ code: 'UNKNOWN', detail: '' });
+    return Promise.resolve({ code: 'NETWORK', detail: shortMessage(source) });
+  }
 
-    if (isMixedContent(source)) {
-      return Promise.resolve({ code: 'MIXED', detail: '' });
-    }
+  /**
+   * GET (not HEAD): a HEAD response never carries a body, and the interesting part
+   * of a failing answer is the message. `Range: bytes=0-1` keeps a *working* media
+   * request to two bytes and the body of a successful response is aborted at once.
+   * A 6s timeout covers the case where the origin hangs the Worker's subrequest.
+   */
+  function probeStream(probeUrl) {
+    var now = Date.now();
+    var hit = probeCache[probeUrl];
+    if (hit && now - hit.at < PROBE_CACHE_MS) return hit.promise;
 
-    return fetch(source, { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' })
+    var controller = null;
+    var timedOut = false;
+    try {
+      if (typeof AbortController === 'function') controller = new AbortController();
+    } catch (e) {}
+
+    var timer = setTimeout(function () {
+      timedOut = true;
+      if (controller) {
+        try { controller.abort(); } catch (e) {}
+      }
+    }, PROBE_TIMEOUT_MS);
+
+    var promise = fetch(probeUrl, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-1' },
+      cache: 'no-store',
+      credentials: 'same-origin',
+      signal: controller ? controller.signal : undefined
+    })
       .then(function (res) {
-        if (res.ok) {
-          var contentType = (res.headers.get('content-type') || '').toLowerCase();
-          if (contentType.indexOf('matroska') !== -1) {
-            return { code: 'MKV', detail: contentType };
+        clearTimeout(timer);
+        var contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.status >= 200 && res.status < 300) {
+          if (controller) {
+            try { controller.abort(); } catch (e) {} // never download the actual media
           }
-          return { code: 'CODEC', detail: contentType || 'HTTP ' + res.status };
+          return categorize(res.status, contentType, '');
         }
         return res.text().then(
           function (body) {
-            return { code: 'UNREACHABLE', detail: shortMessage(body) || 'HTTP ' + res.status };
+            return categorize(res.status, contentType, body);
           },
           function () {
-            return { code: 'UNREACHABLE', detail: 'HTTP ' + res.status };
+            return categorize(res.status, contentType, '');
           }
         );
       })
       .catch(function (err) {
+        clearTimeout(timer);
+        // Aborted by our own timeout: the Worker is stuck on the Iranian origin.
+        if (timedOut || (err && err.name === 'AbortError')) return { code: 'UNREACHABLE', detail: '' };
         return { code: 'NETWORK', detail: (err && err.message) || '' };
       });
+
+    probeCache[probeUrl] = { at: now, promise: promise };
+    return promise;
   }
 
   var TEXTS = {
+    LOGIN: {
+      title: '⚠️ برای تماشای آنلاین باید وارد حساب کاربری خود شوید',
+      body: function () {
+        return 'پخش آنلاین فقط برای کاربران وارد‌شده فعال است. وارد حساب خود شوید و دوباره دکمهٔ پخش را بزنید؛ همین فایل از طریق «دانلود مستقیم» هم برای شما در دسترس است.';
+      }
+    },
+    RATELIMIT: {
+      title: '⚠️ تعداد درخواست‌های پخش زیاد شد',
+      body: function () {
+        return 'برای محافظت از سرور، تعداد درخواست‌های پخش در هر دقیقه محدود است. چند لحظه صبر کنید و دوباره تلاش کنید.';
+      }
+    },
+    BLOCKED: {
+      title: '⚠️ پخش آنلاین این منبع مجاز نیست',
+      body: function (detail) {
+        return (
+          'سرور سایت اجازهٔ پخش آنلاین این فایل را نمی‌دهد' +
+          (detail ? ' (' + detail + ')' : '') +
+          '. فایل را دانلود کنید یا در اپلیکیشن موری‌فلیکس تماشا کنید.'
+        );
+      }
+    },
     UNREACHABLE: {
       title: '⚠️ این منبع از سرور سایت قابل دریافت نیست',
       body: function (detail) {
@@ -167,9 +314,16 @@
         /* the original banner is best-effort */
       }
 
-      var source = player.currentSource || (player.video && player.video.src) || '';
+      // A late 'error' after the player closed must not fire a probe (or relabel).
+      if (typeof player.isOpen === 'function' && !player.isOpen()) return;
 
-      diagnose(source)
+      var video = player.video;
+      var errCode = 0;
+      try {
+        errCode = (video && video.error && video.error.code) || 0;
+      } catch (e) {}
+
+      diagnose(playerSource(player), errCode)
         .then(applyLabel)
         .catch(function () {});
     };

@@ -8,7 +8,7 @@
  */
 
 import { hashPassword, verifyPassword, generateSecureOtp, timingSafeEqualStr } from '../utils/security.js';
-import { jsonResponse } from '../utils/cors.js';
+import { jsonResponse, readJsonBody, INVALID_BODY_MESSAGE } from '../utils/cors.js';
 import { toEngDigits, normalizePhone, isIranianPhone } from '../utils/helpers.js';
 import { createSessionCookie, clearSessionCookie, createSession, getAuthUser, getSessionToken } from './session.js';
 import { checkRateLimit, recordFailedAttempt, clearRateLimit, getClientIp } from './rateLimiter.js';
@@ -24,9 +24,13 @@ export async function handleSendOtp(request, env) {
         return jsonResponse({ error: rateCheck.error }, 429, request);
     }
 
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.ok) {
+        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+    }
+
     try {
-        const body = await request.json();
-        const { username, email, phone, identifier, password } = body;
+        const { username, email, phone, identifier, password } = parsedBody.data;
         let cleanUsername = (username || '').trim().toLowerCase();
         let rawTarget = (phone || email || identifier || '').trim();
         const cleanPass = (password || '').trim();
@@ -136,7 +140,8 @@ export async function handleSendOtp(request, env) {
             }, 200, request);
         }
     } catch (err) {
-        return jsonResponse({ error: 'خطا در ارسال کد تایید: ' + err.message }, 500, request);
+        console.error('[auth] send-otp failed:', err);
+        return jsonResponse({ error: 'خطا در ارسال کد تایید. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }
 
@@ -150,9 +155,13 @@ export async function handleVerifyOtp(request, env) {
         return jsonResponse({ error: rateCheck.error }, 429, request);
     }
 
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.ok) {
+        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+    }
+
     try {
-        const body = await request.json();
-        const { username, phone, email, identifier, code, password } = body;
+        const { username, phone, email, identifier, code, password } = parsedBody.data;
         let cleanUsername = (username || '').trim().toLowerCase();
         let rawTarget = (phone || email || identifier || '').trim();
         let cleanCode = (code || '').trim();
@@ -353,7 +362,8 @@ export async function handleVerifyOtp(request, env) {
             }, 200, request, { 'Set-Cookie': cookieHeader });
         }
     } catch (err) {
-        return jsonResponse({ error: 'خطا در تایید کد: ' + err.message }, 500, request);
+        console.error('[auth] verify-otp failed:', err);
+        return jsonResponse({ error: 'خطا در تایید کد. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }
 
@@ -367,9 +377,13 @@ export async function handleRegister(request, env) {
         return jsonResponse({ error: rateCheck.error }, 429, request);
     }
 
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.ok) {
+        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+    }
+
     try {
-        const body = await request.json();
-        const { username, name, email, phone, password } = body;
+        const { username, name, email, phone, password } = parsedBody.data;
 
         let cleanUsername = (username || '').trim().toLowerCase();
         let cleanEmail = (email || '').trim().toLowerCase();
@@ -446,7 +460,8 @@ export async function handleRegister(request, env) {
             token
         }, 200, request, { 'Set-Cookie': cookieHeader });
     } catch (err) {
-        return jsonResponse({ error: 'خطای ثبت‌نام: ' + err.message }, 500, request);
+        console.error('[auth] register failed:', err);
+        return jsonResponse({ error: 'خطای ثبت‌نام. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }
 
@@ -460,9 +475,19 @@ export async function handleRegister(request, env) {
 export async function handleLogin(request, env) {
     const clientIp = getClientIp(request);
 
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.ok) {
+        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+    }
+
+    // Account-enumeration hardening: an unknown identifier and a wrong password get
+    // the SAME status (401) and the SAME message. They used to be 404 «کاربری با این
+    // مشخصات یافت نشد» vs 401 «رمز عبور اشتباه است», which told an attacker whether
+    // an account exists. Keep both paths identical below.
+    const invalidCredentials = jsonResponse({ error: 'نام کاربری یا رمز عبور اشتباه است.' }, 401, request);
+
     try {
-        const body = await request.json();
-        const { identifier, email, username, phone, password } = body;
+        const { identifier, email, username, phone, password } = parsedBody.data;
         let rawIdentifier = (identifier || phone || username || email || '').trim();
         const cleanPass = (password || '').trim();
 
@@ -501,7 +526,7 @@ export async function handleLogin(request, env) {
 
         if (!user) {
             await recordFailedAttempt(env.DB, 'login', rateKey, 5, 15);
-            return jsonResponse({ error: 'کاربری با این مشخصات یافت نشد. لطفاً ابتدا ثبت‌نام کنید.' }, 404, request);
+            return invalidCredentials;
         }
 
         if (user.is_blocked === 1) {
@@ -512,7 +537,7 @@ export async function handleLogin(request, env) {
         const verification = await verifyPassword(cleanPass, user.password_hash);
         if (!verification.valid) {
             await recordFailedAttempt(env.DB, 'login', rateKey, 5, 15);
-            return jsonResponse({ error: 'رمز عبور وارد شده اشتباه است.' }, 401, request);
+            return invalidCredentials;
         }
 
         // Clear rate limit on successful authentication
@@ -561,7 +586,8 @@ export async function handleLogin(request, env) {
             token
         }, 200, request, { 'Set-Cookie': cookieHeader });
     } catch (err) {
-        return jsonResponse({ error: 'خطای ورود: ' + err.message }, 500, request);
+        console.error('[auth] login failed:', err);
+        return jsonResponse({ error: 'خطای ورود. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }
 
@@ -575,16 +601,31 @@ export async function handleResetPasswordSendCode(request, env) {
         return jsonResponse({ error: rateCheck.error }, 429, request);
     }
 
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.ok) {
+        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+    }
+
+    const { identifier } = parsedBody.data;
+    let rawIdentifier = (identifier || '').trim();
+
+    if (!rawIdentifier) {
+        return jsonResponse({ error: 'لطفاً نام کاربری، ایمیل یا شماره موبایل خود را وارد فرمایید.' }, 400, request);
+    }
+
+    // Account-enumeration hardening: every path below answers this identical 200 —
+    // an unknown identifier, a blocked account and the 3-minute cooldown are
+    // indistinguishable from "the code was sent". Mail is only sent when the account
+    // exists and the cooldown allows it. (This used to be 404 «کاربری یافت نشد»,
+    // which let anyone probe which emails/usernames are registered.)
+    const genericResetResponse = jsonResponse({
+        success: true,
+        message: 'اگر این مشخصات در سیستم موجود باشد، کد بازیابی به ایمیل ثبت‌شده ارسال می‌شود.'
+    }, 200, request);
+
     try {
-        const { identifier } = await request.json();
-        let rawIdentifier = (identifier || '').trim();
-
-        if (!rawIdentifier) {
-            return jsonResponse({ error: 'لطفاً نام کاربری، ایمیل یا شماره موبایل خود را وارد فرمایید.' }, 400, request);
-        }
-
         rawIdentifier = toEngDigits(rawIdentifier).toLowerCase();
-        let normalizedPhone = isIranianPhone(rawIdentifier) ? normalizePhone(rawIdentifier) : '';
+        const normalizedPhone = isIranianPhone(rawIdentifier) ? normalizePhone(rawIdentifier) : '';
 
         let user;
         if (normalizedPhone) {
@@ -597,31 +638,19 @@ export async function handleResetPasswordSendCode(request, env) {
             ).bind(rawIdentifier, rawIdentifier).first();
         }
 
-        if (!user) {
-            return jsonResponse({ error: 'کاربری با این مشخصات یافت نشد.' }, 404, request);
-        }
-
-        if (user.is_blocked === 1) {
-            return jsonResponse({ error: 'حساب کاربری شما مسدود است. لطفاً با پشتیبانی در تلگرام تماس بگیرید.' }, 403, request);
+        if (!user || user.is_blocked === 1 || !user.email) {
+            return genericResetResponse;
         }
 
         const userEmail = user.email.toLowerCase();
 
-        // 3-minute cooldown
+        // 3-minute cooldown — silently absorbed into the generic answer.
         const recent = await env.DB.prepare(
             "SELECT id, created_at, CAST((strftime('%s', 'now') - strftime('%s', created_at)) AS INTEGER) as elapsed FROM password_resets WHERE email = ? AND datetime(created_at, '+180 seconds') > CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1"
         ).bind(userEmail).first();
 
         if (recent) {
-            const elapsed = Math.max(0, recent.elapsed || 0);
-            const remaining = Math.max(1, 180 - elapsed);
-            const mins = Math.floor(remaining / 60);
-            const secs = remaining % 60;
-            const timeText = mins > 0 ? `${mins} دقیقه و ${secs} ثانیه` : `${secs} ثانیه`;
-            return jsonResponse({
-                error: `کد بازیابی اخیراً ارسال شده است. لطفاً ${timeText} دیگر مجدداً تلاش فرمایید.`,
-                retryAfterSeconds: remaining
-            }, 429, request);
+            return genericResetResponse;
         }
 
         const resetCode = generateSecureOtp(6);
@@ -632,32 +661,24 @@ export async function handleResetPasswordSendCode(request, env) {
         ).bind(userEmail, resetCode).run();
 
         const resendApiKey = env.RESEND_API_KEY;
-        await sendResendOtpEmail(
-            resendApiKey,
-            userEmail,
-            resetCode,
-            `کد بازیابی رمز عبور موری‌فلیکس: ${resetCode}`,
-            'بازیابی رمز عبور حساب کاربری',
-            'جهت تنظیم مجدد رمز عبور حساب کاربری خود در موری‌فلیکس، کد ۶ رقمی زیر را وارد نمایید:'
-        );
-
-        const parts = userEmail.split('@');
-        let maskedUser = parts[0];
-        if (maskedUser.length > 3) {
-            maskedUser = maskedUser[0] + '***' + maskedUser[maskedUser.length - 1];
-        } else {
-            maskedUser = maskedUser[0] + '***';
+        try {
+            await sendResendOtpEmail(
+                resendApiKey,
+                userEmail,
+                resetCode,
+                `کد بازیابی رمز عبور موری‌فلیکس: ${resetCode}`,
+                'بازیابی رمز عبور حساب کاربری',
+                'جهت تنظیم مجدد رمز عبور حساب کاربری خود در موری‌فلیکس، کد ۶ رقمی زیر را وارد نمایید:'
+            );
+        } catch (sendErr) {
+            // Delivery problems must not reveal account existence either.
+            console.error('[auth] reset email delivery failed:', sendErr);
         }
-        const maskedEmail = `${maskedUser}@${parts[1]}`;
 
-        return jsonResponse({
-            success: true,
-            message: `کد تایید ۶ رقمی با موفقیت به ایمیل ${maskedEmail} ارسال شد.`,
-            email: maskedEmail,
-            target: userEmail
-        }, 200, request);
+        return genericResetResponse;
     } catch (err) {
-        return jsonResponse({ error: 'خطا در ارسال کد بازیابی: ' + err.message }, 500, request);
+        console.error('[auth] reset send-code failed:', err);
+        return jsonResponse({ error: 'خطا در ارسال کد بازیابی. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }
 
@@ -671,9 +692,13 @@ export async function handleResetPasswordConfirm(request, env) {
         return jsonResponse({ error: rateCheck.error }, 429, request);
     }
 
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.ok) {
+        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+    }
+
     try {
-        const body = await request.json();
-        const { identifier, code, newPassword } = body;
+        const { identifier, code, newPassword } = parsedBody.data;
         let rawIdentifier = (identifier || '').trim();
         let rawCode = (code || '').trim();
         const cleanNewPass = (newPassword || '').trim();
@@ -757,7 +782,8 @@ export async function handleResetPasswordConfirm(request, env) {
             token
         }, 200, request, { 'Set-Cookie': cookieHeader });
     } catch (err) {
-        return jsonResponse({ error: 'خطا در تغییر رمز عبور: ' + err.message }, 500, request);
+        console.error('[auth] reset confirm failed:', err);
+        return jsonResponse({ error: 'خطا در تغییر رمز عبور. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }
 
@@ -784,6 +810,36 @@ export async function handleMe(request, env) {
     }
     const token = getSessionToken(request);
     const extraHeaders = token ? { 'Set-Cookie': createSessionCookie(token) } : {};
+
+    // `/api/auth/me` used to omit the user's lists, so `js/auth.js syncCloudSession`
+    // had nothing to merge and erased the cached favorites / watched / watch-later on
+    // every page load. Return exactly the three keys the client reads, with the same
+    // item objects `toggleList` posts (user_lists.movie_data) so the lists UI keeps
+    // titles/posters and `isInList()` keeps matching by `i.id`. Additive only.
+    const lists = { favorites: [], watched: [], watchLater: [] };
+    try {
+        const listRows = await env.DB.prepare(
+            'SELECT list_name, movie_id, movie_data FROM user_lists WHERE user_id = ? ORDER BY id DESC'
+        ).bind(user.id).all();
+        for (const row of (listRows && listRows.results) || []) {
+            let item = null;
+            try {
+                item = row.movie_data ? JSON.parse(row.movie_data) : null;
+            } catch (e) {
+                item = null;
+            }
+            if (!item || typeof item !== 'object') item = { id: row.movie_id };
+            if (!item.id && row.movie_id) item.id = row.movie_id;
+
+            if (row.list_name === 'favorites') lists.favorites.push(item);
+            else if (row.list_name === 'watched') lists.watched.push(item);
+            else if (row.list_name === 'watchLater' || row.list_name === 'watch_later') lists.watchLater.push(item);
+        }
+    } catch (e) {
+        // A lists lookup failure must not break login/refresh: keep the empty shape.
+        console.warn('[auth] /me lists lookup failed:', e);
+    }
+
     return jsonResponse({
         success: true,
         user: {
@@ -797,7 +853,8 @@ export async function handleMe(request, env) {
             subscription_plan: user.subscription_plan,
             subscription_expires_at: user.subscription_expires_at,
             is_blocked: user.is_blocked
-        }
+        },
+        lists
     }, 200, request, extraHeaders);
 }
 
@@ -810,9 +867,13 @@ export async function handleToggleList(request, env) {
         return jsonResponse({ error: 'برای ذخیره در لیست ابتدا وارد شوید' }, 401, request);
     }
 
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.ok) {
+        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+    }
+
     try {
-        const body = await request.json();
-        const { listName, item } = body;
+        const { listName, item } = parsedBody.data;
         if (!listName || !item || !item.id) {
             return jsonResponse({ error: 'اطلاعات ناقص است' }, 400, request);
         }
@@ -839,7 +900,8 @@ export async function handleToggleList(request, env) {
 
         return jsonResponse({ added, listName, count: countRow ? countRow.cnt : 0 }, 200, request);
     } catch (err) {
-        return jsonResponse({ error: err.message }, 500, request);
+        console.error('[auth] list toggle failed:', err);
+        return jsonResponse({ error: 'خطا در ذخیره لیست. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }
 
@@ -859,9 +921,13 @@ export async function handleLinkSendOtp(request, env) {
         return jsonResponse({ error: rateCheck.error }, 429, request);
     }
 
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.ok) {
+        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+    }
+
     try {
-        const body = await request.json();
-        let { type, target } = body;
+        let { type, target } = parsedBody.data;
         let rawTarget = (target || '').trim();
         rawTarget = toEngDigits(rawTarget);
 
@@ -961,7 +1027,8 @@ export async function handleLinkSendOtp(request, env) {
             }, 200, request);
         }
     } catch (err) {
-        return jsonResponse({ error: 'خطا در ارسال کد اتصال: ' + err.message }, 500, request);
+        console.error('[auth] link send-otp failed:', err);
+        return jsonResponse({ error: 'خطا در ارسال کد اتصال. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }
 
@@ -987,9 +1054,13 @@ export async function handleLinkVerify(request, env) {
         return jsonResponse({ error: rateCheck.error }, 429, request);
     }
 
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.ok) {
+        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+    }
+
     try {
-        const body = await request.json();
-        let { type, target, code } = body;
+        let { type, target, code } = parsedBody.data;
         let rawTarget = toEngDigits((target || '').trim());
         let cleanCode = toEngDigits((code || '').trim());
 
@@ -1164,6 +1235,7 @@ export async function handleLinkVerify(request, env) {
         }, 200, request);
 
     } catch (err) {
-        return jsonResponse({ error: 'خطا در تایید و اتصال حساب: ' + err.message }, 500, request);
+        console.error('[auth] link verify failed:', err);
+        return jsonResponse({ error: 'خطا در تایید و اتصال حساب. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }

@@ -7,7 +7,7 @@
  */
 
 import { sanitizeCommentInput } from '../utils/security.js';
-import { jsonResponse } from '../utils/cors.js';
+import { jsonResponse, readJsonBody, INVALID_BODY_MESSAGE } from '../utils/cors.js';
 import { getAuthUser } from '../auth/session.js';
 import { checkRateLimit, recordFailedAttempt, clearRateLimit, getClientIp } from '../auth/rateLimiter.js';
 
@@ -42,7 +42,8 @@ export async function handleGetComments(request, env) {
             comments: rows
         }, 200, request);
     } catch (err) {
-        return jsonResponse({ error: 'خطا در بارگذاری نظرات: ' + err.message }, 500, request);
+        console.error('[comments] load failed:', err);
+        return jsonResponse({ error: 'خطا در بارگذاری نظرات. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }
 
@@ -62,9 +63,13 @@ export async function handlePostComment(request, env) {
         return jsonResponse({ error: rateCheck.error || 'ارسال نظر بیش از حد سریع است. لطفاً کمی بعد تلاش کنید.' }, 429, request);
     }
 
+    const parsedBody = await readJsonBody(request);
+    if (!parsedBody.ok) {
+        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+    }
+
     try {
-        const body = await request.json();
-        const { movie_id, rating, comment } = body;
+        const { movie_id, rating, comment } = parsedBody.data;
 
         if (!movie_id) {
             return jsonResponse({ error: 'شناسه فیلم مشخص نیست' }, 400, request);
@@ -112,7 +117,8 @@ export async function handlePostComment(request, env) {
             totalReviews: count
         }, 200, request);
     } catch (err) {
-        return jsonResponse({ error: 'خطا در ثبت نظر: ' + err.message }, 500, request);
+        console.error('[comments] post failed:', err);
+        return jsonResponse({ error: 'خطا در ثبت نظر. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }
 
@@ -129,6 +135,7 @@ export async function handlePurgeComments(request, env) {
         await env.DB.prepare('DELETE FROM movie_reviews').run();
         return jsonResponse({ success: true, message: 'All comments purged' }, 200, request);
     } catch (e) {
-        return jsonResponse({ error: e.message }, 500, request);
+        console.error('[comments] purge failed:', e);
+        return jsonResponse({ error: 'خطا در پاک‌سازی نظرات. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }

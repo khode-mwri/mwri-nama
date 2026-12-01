@@ -293,7 +293,12 @@ export async function ensureD1(db) {
 export async function acquireLock(db, key, ttlSeconds = 120) {
     if (!db) return true;
     try {
-        await db.prepare("DELETE FROM telegram_locks WHERE lock_key = ? AND expires_at < CURRENT_TIMESTAMP").bind(key).run();
+        // `expires_at` is written as an ISO-8601 string (…T…Z) while CURRENT_TIMESTAMP
+        // is `YYYY-MM-DD HH:MM:SS`. A raw string comparison sees 'T' > ' ', so an
+        // expired lock was NEVER deleted and the UNIQUE insert then failed forever
+        // (the Telegram autopilot stayed dead after one crashed cycle). Parse both
+        // sides with datetime() so ISO-8601 and CURRENT_TIMESTAMP compare correctly.
+        await db.prepare("DELETE FROM telegram_locks WHERE lock_key = ? AND datetime(expires_at) < CURRENT_TIMESTAMP").bind(key).run();
         const expiresAt = new Date(Date.now() + ttlSeconds * 1000).toISOString();
         const res = await db.prepare("INSERT INTO telegram_locks (lock_key, expires_at) VALUES (?, ?)").bind(key, expiresAt).run();
         return res.meta?.changes > 0 || res.success;

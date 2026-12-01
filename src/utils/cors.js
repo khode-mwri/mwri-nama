@@ -38,6 +38,35 @@ export function isSensitivePath(pathname) {
 }
 
 /**
+ * Media types whose bytes are text and therefore must be decoded as UTF-8 by every
+ * client — not only browsers. Cloudflare's static-asset layer (and several
+ * upstream APIs) send a bare `text/html` / `text/css` / `application/json` with no
+ * `charset` parameter; curl, PowerShell, scrapers and AI agents then fall back to
+ * Latin-1, so the UTF-8 bytes of Persian text are shown as accented Latin letters
+ * (the site-wide mojibake incident). The server must always label its text.
+ */
+const TEXT_MEDIA_TYPE_RE = /^(?:text\/[a-z0-9.+-]+|application\/(?:json|ld\+json|javascript|xml|xhtml\+xml|rss\+xml|atom\+xml)|image\/svg\+xml)$/i;
+
+/**
+ * Add `charset=utf-8` to a text-like `Content-Type` that lacks it. Idempotent:
+ * a value that already declares a charset (any case/spacing) is left untouched,
+ * and binary types (video/*, image/png, …) are never modified.
+ */
+export function ensureUtf8Charset(headers) {
+    if (!headers || typeof headers.get !== 'function' || typeof headers.set !== 'function') return headers;
+    const value = headers.get('Content-Type');
+    if (!value) return headers;
+
+    const parts = String(value).split(';');
+    const mediaType = (parts[0] || '').trim();
+    if (!mediaType || !TEXT_MEDIA_TYPE_RE.test(mediaType)) return headers;
+    if (parts.slice(1).some(part => /^\s*charset\s*=/i.test(part))) return headers;
+
+    headers.set('Content-Type', `${mediaType}; charset=utf-8`);
+    return headers;
+}
+
+/**
  * Apply general HTTP security headers
  */
 export function applySecurityHeaders(headers, isHtml = false) {
@@ -59,7 +88,58 @@ export function applySecurityHeaders(headers, isHtml = false) {
             "connect-src 'self' https: wss:;"
         );
     }
+
+    // Every text response that goes through this helper gets an explicit UTF-8
+    // label (html/css/js/json/txt/vtt/svg), so non-browser clients cannot decode
+    // Persian as Latin-1. Binary types are untouched.
+    ensureUtf8Charset(headers);
 }
+
+/**
+ * Read a JSON request body without ever exposing the parser's message.
+ *
+ * `await request.json()` throws on malformed input (`{"error":"… Expected property
+ * name … at position 1"}`) and the old handlers turned that into a 500 with the
+ * English internals in the body. Every handler must answer 400 with a generic
+ * Persian message instead, so the body is read once here and failures are just
+ * `{ ok: false }`.
+ *
+ * @param {Request} request
+ * @param {{ allowEmpty?: boolean }} [options] `allowEmpty` treats a missing body as
+ *        `{}` (used by admin endpoints whose body is optional); malformed JSON is
+ *        still a failure.
+ * @returns {Promise<{ ok: true, data: object } | { ok: false }>}
+ */
+export async function readJsonBody(request, options = {}) {
+    const allowEmpty = options && options.allowEmpty === true;
+
+    let text;
+    try {
+        text = await request.text();
+    } catch (e) {
+        return { ok: false };
+    }
+
+    if (!text || !text.trim()) {
+        return allowEmpty ? { ok: true, data: {} } : { ok: false };
+    }
+
+    let data;
+    try {
+        data = JSON.parse(text);
+    } catch (e) {
+        return { ok: false };
+    }
+
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+        return { ok: false };
+    }
+
+    return { ok: true, data };
+}
+
+/** The one generic body used for every malformed request body. */
+export const INVALID_BODY_MESSAGE = 'درخواست نامعتبر است.';
 
 /**
  * Create CORS response headers based on request path and origin

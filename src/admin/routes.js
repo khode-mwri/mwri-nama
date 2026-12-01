@@ -7,7 +7,7 @@
  * - Payment Audit Logs (with masked card numbers)
  */
 
-import { jsonResponse } from '../utils/cors.js';
+import { jsonResponse, readJsonBody, INVALID_BODY_MESSAGE } from '../utils/cors.js';
 import { getAuthUser } from '../auth/session.js';
 import { hashPassword } from '../utils/security.js';
 import { ensureD1 } from '../db/index.js';
@@ -46,8 +46,17 @@ const adminUser = await getAuthUser(request, env.DB);
 
                 // POST /api/admin/users/action
                 if (url.pathname === '/api/admin/users/action' && request.method === 'POST') {
+                    const parsedBody = await readJsonBody(request);
+                    if (!parsedBody.ok) {
+                        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+                    }
                     try {
-                        const { userId, action, durationMonths } = await request.json();
+                        // The body is a single JSON object; it may only be read ONCE.
+                        // `change_password` used to call request.json() a second time,
+                        // which always threw ("body already used") and was swallowed by
+                        // `.catch(() => ({}))`, so every admin password change answered
+                        // 400 «رمز عبور باید حداقل ۴ کاراکتر باشد». Read newPassword here.
+                        const { userId, action, durationMonths, newPassword } = parsedBody.data;
                         if (!userId) return jsonResponse({ error: 'شناسه کاربر الزامی است' }, 400, request);
 
                         const numId = parseInt(userId, 10);
@@ -61,25 +70,41 @@ const adminUser = await getAuthUser(request, env.DB);
                             await env.DB.prepare('UPDATE users SET is_blocked = 0 WHERE id = ? OR id = CAST(? AS INTEGER)').bind(targetId, targetId).run();
                             return jsonResponse({ success: true, message: 'حساب کاربر رفع مسدودی شد.' }, request);
                         } else if (action === 'grant_subscription') {
-                            const months = parseInt(durationMonths, 10) || 1;
-                            const now = new Date();
-                            now.setMonth(now.getMonth() + months);
-                            const expireDate = now.toISOString();
+                            const months = Math.max(1, Math.min(120, parseInt(durationMonths, 10) || 1));
                             const planName = `${months}m`;
 
-                            let updateRes = await env.DB.prepare(`
+                            // Resolve the target row first: a grant must EXTEND a still-active
+                            // subscription (same arithmetic as the paid callback). The old
+                            // `now.setMonth(now.getMonth() + months)` overwrote the expiry with
+                            // now+months and silently deleted the time the user had already paid
+                            // for whenever an admin granted a smaller plan.
+                            let target = await env.DB.prepare(
+                                'SELECT id, subscription_status, subscription_expires_at FROM users WHERE id = ? OR id = CAST(? AS INTEGER)'
+                            ).bind(targetId, targetId).first();
+
+                            if (!target) {
+                                target = await env.DB.prepare(
+                                    'SELECT id, subscription_status, subscription_expires_at FROM users WHERE username = ? OR email = ?'
+                                ).bind(String(userId), String(userId)).first();
+                            }
+
+                            if (!target) {
+                                return jsonResponse({ error: `کاربر با شناسه ${userId} در دیتابیس یافت نشد.` }, 404, request);
+                            }
+
+                            const nowMs = Date.now();
+                            let baseTime = nowMs;
+                            if (target.subscription_status === 'active' && target.subscription_expires_at) {
+                                const curExp = new Date(target.subscription_expires_at).getTime();
+                                if (Number.isFinite(curExp) && curExp > nowMs) baseTime = curExp;
+                            }
+                            const expireDate = new Date(baseTime + months * 30 * 86400000).toISOString();
+
+                            const updateRes = await env.DB.prepare(`
                                 UPDATE users 
                                 SET subscription_status = 'active', subscription_plan = ?, subscription_expires_at = ?
-                                WHERE id = ? OR id = CAST(? AS INTEGER)
-                            `).bind(planName, expireDate, targetId, targetId).run();
-
-                            if (!updateRes.meta || updateRes.meta.changes === 0) {
-                                updateRes = await env.DB.prepare(`
-                                    UPDATE users 
-                                    SET subscription_status = 'active', subscription_plan = ?, subscription_expires_at = ?
-                                    WHERE username = ? OR email = ?
-                                `).bind(planName, expireDate, String(userId), String(userId)).run();
-                            }
+                                WHERE id = ?
+                            `).bind(planName, expireDate, target.id).run();
 
                             if (!updateRes.meta || updateRes.meta.changes === 0) {
                                 return jsonResponse({ error: `کاربر با شناسه ${userId} در دیتابیس یافت نشد.` }, 404, request);
@@ -124,8 +149,7 @@ const adminUser = await getAuthUser(request, env.DB);
                             `).bind(targetId, targetId).run();
                             return jsonResponse({ success: true, message: 'سطح دسترسی کاربر به کاربر عادی تغییر یافت.' }, request);
                         } else if (action === 'change_password') {
-                            const body = await request.json().catch(() => ({}));
-                            const newPass = body.newPassword || '';
+                            const newPass = typeof newPassword === 'string' ? newPassword : '';
                             if (!newPass || newPass.trim().length < 4) {
                                 return jsonResponse({ error: 'رمز عبور باید حداقل ۴ کاراکتر باشد.' }, 400, request);
                             }
@@ -148,7 +172,8 @@ const adminUser = await getAuthUser(request, env.DB);
 
                         return jsonResponse({ error: 'عملیات نامعتبر است' }, 400, request);
                     } catch (err) {
-                        return jsonResponse({ error: 'خطا در اعمال عملیات ادمین: ' + err.message }, 500, request);
+                        console.error('[admin] user action failed:', err);
+                        return jsonResponse({ error: 'خطا در اعمال عملیات ادمین. لطفاً دوباره تلاش کنید.' }, 500, request);
                     }
                 }
 
@@ -160,7 +185,11 @@ const adminUser = await getAuthUser(request, env.DB);
 
                 // POST /api/admin/discounts/create
                 if (url.pathname === '/api/admin/discounts/create' && request.method === 'POST') {
-                    const { code, percent, maxUses, planScope, expiresDays } = await request.json();
+                    const parsedBody = await readJsonBody(request);
+                    if (!parsedBody.ok) {
+                        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+                    }
+                    const { code, percent, maxUses, planScope, expiresDays } = parsedBody.data;
                     const cleanCode = (code || '').trim().toUpperCase();
                     const numPercent = parseInt(percent);
 
@@ -189,15 +218,23 @@ const adminUser = await getAuthUser(request, env.DB);
 
                 // POST /api/admin/discounts/delete
                 if (url.pathname === '/api/admin/discounts/delete' && request.method === 'POST') {
-                    const { id } = await request.json();
+                    const parsedBody = await readJsonBody(request);
+                    if (!parsedBody.ok) {
+                        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+                    }
+                    const { id } = parsedBody.data;
                     await env.DB.prepare('DELETE FROM discount_codes WHERE id = ?').bind(id).run();
                     return jsonResponse({ success: true, message: 'کد تخفیف حذف شد.' }, request);
                 }
 
                 // POST /api/admin/change-credentials
                 if (url.pathname === '/api/admin/change-credentials' && request.method === 'POST') {
+                    const parsedBody = await readJsonBody(request);
+                    if (!parsedBody.ok) {
+                        return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+                    }
                     try {
-                        const { newUsername, newEmail, newPassword } = await request.json();
+                        const { newUsername, newEmail, newPassword } = parsedBody.data;
                         const cleanU = (newUsername || '').trim().toLowerCase();
                         const cleanE = (newEmail || '').trim().toLowerCase();
                         const cleanP = (newPassword || '').trim();
@@ -262,18 +299,20 @@ const adminUser = await getAuthUser(request, env.DB);
 
                         return jsonResponse({ success: true, message: 'مشخصات مدیر کل با موفقیت به‌روزرسانی شد.' }, request);
                     } catch (err) {
-                        return jsonResponse({ error: 'خطا در تغییر مشخصات مدیر: ' + err.message }, 500, request);
+                        console.error('[admin] change-credentials failed:', err);
+                        return jsonResponse({ error: 'خطا در تغییر مشخصات مدیر. لطفاً دوباره تلاش کنید.' }, 500, request);
                     }
                 }
 
                 // POST /api/admin/telegram/send (Trigger Telegram Movie Recommendation)
                 if (url.pathname === '/api/admin/telegram/send' && request.method === 'POST') {
                     try {
+                        const parsedBody = await readJsonBody(request, { allowEmpty: true });
+                        if (!parsedBody.ok) {
+                            return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+                        }
                         let targetMovieId = null;
-                        try {
-                            const body = await request.json();
-                            if (body && body.movieId) targetMovieId = body.movieId;
-                        } catch(e) {}
+                        if (parsedBody.data && parsedBody.data.movieId) targetMovieId = parsedBody.data.movieId;
 
                         const result = await sendDailyMovieToTelegram(env, targetMovieId);
                         if (result.skipped) {
@@ -289,18 +328,20 @@ const adminUser = await getAuthUser(request, env.DB);
                             result
                         });
                     } catch (err) {
-                        return jsonResponse({ error: 'خطا در ارسال به کانال تلگرام: ' + err.message }, 500, request);
+                        console.error('[admin] telegram movie send failed:', err);
+                        return jsonResponse({ error: 'خطا در ارسال به کانال تلگرام. لطفاً دوباره تلاش کنید.' }, 500, request);
                     }
                 }
 
                 // POST /api/admin/telegram/send-series (Trigger Telegram Series Recommendation)
                 if (url.pathname === '/api/admin/telegram/send-series' && request.method === 'POST') {
                     try {
+                        const parsedBody = await readJsonBody(request, { allowEmpty: true });
+                        if (!parsedBody.ok) {
+                            return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+                        }
                         let targetSeriesId = null;
-                        try {
-                            const body = await request.json();
-                            if (body && body.seriesId) targetSeriesId = body.seriesId;
-                        } catch(e) {}
+                        if (parsedBody.data && parsedBody.data.seriesId) targetSeriesId = parsedBody.data.seriesId;
 
                         const result = await sendDailySeriesToTelegram(env, targetSeriesId);
                         if (result.skipped) {
@@ -316,18 +357,20 @@ const adminUser = await getAuthUser(request, env.DB);
                             result
                         });
                     } catch (err) {
-                        return jsonResponse({ error: 'خطا در ارسال سریال به کانال تلگرام: ' + err.message }, 500, request);
+                        console.error('[admin] telegram series send failed:', err);
+                        return jsonResponse({ error: 'خطا در ارسال سریال به کانال تلگرام. لطفاً دوباره تلاش کنید.' }, 500, request);
                     }
                 }
 
                 // POST /api/admin/telegram/send-news (Trigger Telegram Hollywood News)
                 if (url.pathname === '/api/admin/telegram/send-news' && request.method === 'POST') {
                     try {
+                        const parsedBody = await readJsonBody(request, { allowEmpty: true });
+                        if (!parsedBody.ok) {
+                            return jsonResponse({ error: INVALID_BODY_MESSAGE }, 400, request);
+                        }
                         let force = false;
-                        try {
-                            const body = await request.json();
-                            if (body && body.force !== undefined) force = !!body.force;
-                        } catch(e) {}
+                        if (parsedBody.data && parsedBody.data.force !== undefined) force = !!parsedBody.data.force;
 
                         const result = await processHollywoodNews(env, force);
                         return jsonResponse({
@@ -336,7 +379,8 @@ const adminUser = await getAuthUser(request, env.DB);
                             result
                         });
                     } catch (err) {
-                        return jsonResponse({ error: 'خطا در ارسال خبر به کانال تلگرام: ' + err.message }, 500, request);
+                        console.error('[admin] telegram news send failed:', err);
+                        return jsonResponse({ error: 'خطا در ارسال خبر به کانال تلگرام. لطفاً دوباره تلاش کنید.' }, 500, request);
                     }
                 }
 
@@ -350,7 +394,8 @@ const adminUser = await getAuthUser(request, env.DB);
                             result
                         });
                     } catch (err) {
-                        return jsonResponse({ error: 'خطا در اجرای اتوپایلوت: ' + err.message }, 500, request);
+                        console.error('[admin] autopilot run failed:', err);
+                        return jsonResponse({ error: 'خطا در اجرای اتوپایلوت. لطفاً دوباره تلاش کنید.' }, 500, request);
                     }
                 }
 
@@ -401,7 +446,8 @@ const adminUser = await getAuthUser(request, env.DB);
                             recentNews: recentNews.results || []
                         });
                     } catch (err) {
-                        return jsonResponse({ error: err.message }, 500, request);
+                        console.error('[admin] telegram status failed:', err);
+                        return jsonResponse({ error: 'خطا در دریافت وضعیت تلگرام. لطفاً دوباره تلاش کنید.' }, 500, request);
                     }
                 }
 
@@ -428,7 +474,8 @@ const adminUser = await getAuthUser(request, env.DB);
 
                         return jsonResponse({ success: true, payments: sanitized }, request);
                     } catch (err) {
-                        return jsonResponse({ error: err.message }, 500, request);
+                        console.error('[admin] payments list failed:', err);
+                        return jsonResponse({ error: 'خطا در دریافت لیست پرداخت‌ها. لطفاً دوباره تلاش کنید.' }, 500, request);
                     }
                 }
 

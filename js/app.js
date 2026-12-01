@@ -2922,6 +2922,10 @@ class CinemaApp {
                     </div>
                 `;
 
+                // One screener marker per row: stops free-access.js from adding a
+                // duplicate badge on top of the «• 🎥 نسخه پردهای» in the label.
+                this.markScreenerRow(item, src.quality);
+
                 item.querySelector('.btn-play-online').addEventListener('click', (e) => {
                     if (!this.checkSubscriptionAccess('برای پخش آنلاین فیلم، لطفاً اشتراک تهیه کنید.')) return;
                     const url = e.currentTarget.dataset.url;
@@ -3003,7 +3007,11 @@ class CinemaApp {
 
     toPersianDigits(n) {
         if (n === undefined || n === null) return '';
-        return this.normalizeDigits(String(n));
+        // Latin/ASCII digits -> Persian digits (۰۱۲۳۴۵۶۷۸۹). normalizeDigits() does
+        // the opposite (Persian/Arabic -> Latin) and was used here by mistake, so
+        // Persian labels rendered as «فصل 1» / «1 کیفیت» instead of «فصل ۱» / «۱ کیفیت».
+        const persianDigits = '۰۱۲۳۴۵۶۷۸۹';
+        return this.normalizeDigits(String(n)).replace(/[0-9]/g, d => persianDigits[Number(d)]);
     }
 
     detectSourceQuality(text, url = '') {
@@ -3025,8 +3033,27 @@ class CinemaApp {
         if (label.indexOf('پرده') !== -1) return label;
         const raw = String(haystack || '').replace(/%[0-9A-Fa-f]{2}/g, ' ');
         // Whole-token match only: "camera"/"tsc"/"scrubs" must not match.
-        const isScreener = /(^|[^a-z0-9])(dvdscr|hdts|cam|tc|ts|scr)([^a-z0-9]|$)/i.test(raw) || raw.indexOf('پرده') !== -1;
+        const isScreener = /(^|[^a-z0-9])(dvdscr|hdts|screener|cam|tc|ts|scr)([^a-z0-9]|$)/i.test(raw) || raw.indexOf('پرده') !== -1;
         return isScreener ? `${label} • 🎥 نسخه پردهای` : label;
+    }
+
+    /**
+     * Tags a rendered source row whose label already carries the screener marker.
+     *
+     * Why: js/free-access.js (the temporary campaign script) appends its own
+     * «🎥 نسخه پردهای (کیفیت پایین)» badge to every `.source-item` whose text or
+     * URL looks like a screener copy. The label built by detectSourceQuality now
+     * contains the Persian word «پرده» itself, so that script stacks a SECOND
+     * marker on the same row — and one more next to each `[data-url]` button.
+     * free-access.js skips rows that carry `data-mwri-screener="1"` (badgeRow)
+     * and every descendant of such a row (badgeLink -> marked()), so tagging the
+     * row here leaves exactly one marker on screen while the label stays
+     * self-contained once the campaign script is gone.
+     */
+    markScreenerRow(rowEl, label) {
+        if (!rowEl || typeof rowEl.setAttribute !== 'function') return;
+        if (typeof label !== 'string' || label.indexOf('پرده') === -1) return;
+        rowEl.setAttribute('data-mwri-screener', '1');
     }
 
     detectSourceQualityBase(text, url = '') {
@@ -3036,7 +3063,10 @@ class CinemaApp {
         let res = '';
         if (/2160p|4k|uhd/i.test(norm)) res = '2160p (4K)';
         else if (/1080p|1080|fhd/i.test(norm)) res = '1080p';
-        else if (/720p|720|hd/i.test(norm)) res = '720p';
+        // `hd` must be a whole token: as a bare substring it matched HDCAM / HDRip /
+        // HDTS file names and promoted a 480p cam copy to «720p» (and the two rows
+        // then collided in deduplicateSources, so the 480p source vanished).
+        else if (/720p|720|(?:^|[^a-z0-9])hd(?:[^a-z0-9]|$)/i.test(norm)) res = '720p';
         else if (/480p|480|sd/i.test(norm)) res = '480p';
         if (!res) return '';
 
@@ -3370,6 +3400,9 @@ class CinemaApp {
                         </div>
                     `;
 
+                    // One screener marker per row (see markScreenerRow).
+                    this.markScreenerRow(epItem, src.quality);
+
                     // Play Episode Online with MX Player
                     epItem.querySelector('.btn-play-online').addEventListener('click', (e) => {
                         if (!this.checkSubscriptionAccess('برای پخش آنلاین سریال، لطفاً اشتراک تهیه کنید.')) return;
@@ -3602,6 +3635,19 @@ class CinemaApp {
         }
     }
 
+    /**
+     * True while the temporary free-access campaign (js/free-access.js) is running.
+     *
+     * During the campaign that script patches hasActiveSubscription() to true, so the
+     * «buy a plan» prompt and the VIP expiry gauge would contradict what the banner
+     * tells the user. Every caller must degrade to the previous behaviour when
+     * MwriFreeAccess is absent or the campaign window has closed.
+     */
+    isFreeCampaignActive() {
+        const freeAccess = window.MwriFreeAccess;
+        return !!(freeAccess && freeAccess.active);
+    }
+
     checkSubscriptionAccess(actionMessage = 'برای تماشا و دانلود فیلم‌ها، لطفاً اشتراک ویژه تهیه کنید.') {
         if (!window.authManager || !window.authManager.isLoggedIn()) {
             this.openAuthModal('signup');
@@ -3729,6 +3775,14 @@ class CinemaApp {
         const planNames = { '1m': 'اشتراک ۱ ماهه', '3m': 'اشتراک ۳ ماهه', '6m': 'اشتراک ۶ ماهه', '12m': 'اشتراک ۱۲ ماهه (یک‌ساله)' };
         const planDaysMap = { '1m': 30, '3m': 90, '6m': 180, '12m': 365 };
 
+        // While the free-access campaign runs, js/free-access.js patches
+        // hasActiveSubscription() to true for every logged-in user, so the VIP branch
+        // below would render a fake, self-contradicting gauge («VIP فعال ✓ … ۰ روز
+        // مانده (امروز منقضی میشود) / ۱٪ باقیمانده»). A user who actually paid keeps
+        // the real card; everybody else gets a coherent campaign card instead.
+        const hasRealSubscription = user.subscription_status === 'active' &&
+            (!user.subscription_expires_at || new Date(user.subscription_expires_at).getTime() > Date.now());
+
         if (window.authManager.isAdmin()) {
             if (subBadge) {
                 subBadge.className = 'profile-sub-badge active';
@@ -3753,6 +3807,18 @@ class CinemaApp {
                 if (progPlan) progPlan.textContent = 'سطح دسترسی: مدیر ارشد';
                 if (progExpiry) progExpiry.textContent = 'اعتبار: بدون انقضا';
             }
+        } else if (this.isFreeCampaignActive() && !hasRealSubscription) {
+            // Free-access campaign: the account has access, but not through a paid plan,
+            // so show the campaign instead of an expiry gauge that would read ۰ روز / ۱٪.
+            if (subBadge) {
+                subBadge.className = 'profile-sub-badge active';
+                subBadge.textContent = '🎁 دسترسی رایگان فعال';
+            }
+            if (subExpiry) {
+                subExpiry.textContent = 'تا ۳۰ دی، همهٔ فیلم‌ها و سریال‌ها برای همه رایگان است — بدون نیاز به اشتراک.';
+            }
+            if (adminBtn) adminBtn.style.display = 'none';
+            if (progWidget) progWidget.style.display = 'none';
         } else if (window.authManager.hasActiveSubscription()) {
             const planText = planNames[user.subscription_plan] || 'اشتراک ویژه VIP';
             if (subBadge) {
@@ -4496,8 +4562,8 @@ class CinemaApp {
             if (captchaInput) captchaInput.value = '';
             this.pendingSignup = null;
 
-            // Prompt Subscription Modal if not active
-            if (newUser.subscription_status !== 'active') {
+            // Prompt Subscription Modal if not active (skipped while everything is free)
+            if (newUser.subscription_status !== 'active' && !this.isFreeCampaignActive()) {
                 setTimeout(() => this.openSubscriptionModal(), 500);
             }
         } catch (err) {
@@ -4762,7 +4828,10 @@ class CinemaApp {
                     if (usernameInput) usernameInput.value = '';
                     if (captchaInput) captchaInput.value = '';
 
-                    setTimeout(() => this.openSubscriptionModal(), 500);
+                    // Skip the «buy a plan» prompt while the campaign makes it free
+                    if (!this.isFreeCampaignActive()) {
+                        setTimeout(() => this.openSubscriptionModal(), 500);
+                    }
                 } catch (err) {
                     window.captchaManager?.generate();
                     if (captchaInput) captchaInput.value = '';
@@ -5534,7 +5603,7 @@ class CinemaApp {
         const planScope = planSelect ? planSelect.value : 'all';
 
         if (!code || !percent || percent <= 0 || percent > 100) {
-            this.showToast('لطفاً کد تخفیف و درصد معتبر (1 تا 100) وارد کنید.');
+            this.showToast('لطفاً کد تخفیف و درصد معتبر (۱ تا ۱۰۰) وارد کنید.');
             return;
         }
 

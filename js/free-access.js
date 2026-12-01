@@ -12,7 +12,10 @@
   var BADGE_TEXT = '🎥 نسخه پرده‌ای (کیفیت پایین)';
   var RELABEL_TEXT = '🎁 رایگان تا ۳۰ دی';
   var DISMISS_KEY = 'mwri_free_access_dismissed_1405_10_30';
-  var SCREENER_RE = /(^|[._\-\s(])(hc|hdts|ts|cam|tc|scr|dvdscr|screener)([._\-\s)]|$)/i;
+  /* Token set mirrors the backend (src/utils/helpers.js SCREENER_TOKENS) and js/app.js
+     detectSourceQuality: dvdscr|hdts|screener|cam|ts|tc|scr. `hc` is hardcoded subs (a clean
+     release), NOT a screener, so it must not produce a «کیفیت پایین» badge. */
+  var SCREENER_RE = /(^|[._\-\s(])(dvdscr|hdts|screener|cam|ts|tc|scr)([._\-\s)]|$)/i;
   var PERSIAN_RE = /پرده/;
   var ROWS = '.source-item, .mx-sub-quality-item';
   var LINKS = 'a[href], [data-url]';
@@ -26,12 +29,18 @@
     '#mwri-free-bar .mwri-free-bar-close{position:absolute;left:4px;top:50%;transform:translateY(-50%);width:22px;height:22px;' +
     'padding:0;border:0;border-radius:50%;background:rgba(0,0,0,.3);color:#fff;font-size:11px;line-height:1;cursor:pointer}' +
     '@media(max-width:768px){#mwri-free-bar{bottom:64px}}' + /* clear the 64px mobile bottom nav */
+    /* narrow phones: the 77-code-point message never fits one line, so wrap it to two
+       clamped lines instead of clipping the tail behind an ellipsis */
+    '@media(max-width:480px){#mwri-free-bar .mwri-free-bar-text{white-space:normal;overflow:hidden;' +
+    'text-overflow:clip;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;' +
+    'line-height:1.5;max-height:3em}}' +
+    '#mwri-free-bar .mwri-free-bar-text:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:4px}' +
     '.mwri-screener-badge{display:inline-block;margin:0 6px;padding:1px 6px;border-radius:6px;font-size:11px;font-weight:700;' +
     'white-space:nowrap;color:#ffd9c7;background:rgba(229,9,20,.18);border:1px solid rgba(255,103,31,.6)}' +
     'body.mwri-free-active #sub-pay-online-btn,body.mwri-free-active #sub-checkout-actions,' +
     'body.mwri-free-active .sub-checkout-actions{display:none!important}';
 
-  var barEl, styleEl, observer, scanTimer, unlockTimer, tries = 0;
+  var barEl, styleEl, observer, scanTimer, unlockTimer, expiryTimer, tries = 0;
   var pH, pP, pO, oH, oP, oO; /* patch bookkeeping: hosts + originals */
 
   function isActive() { return Date.now() < FREE_UNTIL; }
@@ -59,10 +68,14 @@
     var proto = Object.getPrototypeOf ? Object.getPrototypeOf(am) : am.__proto__;
     if (proto && proto !== Object.prototype && pH !== proto &&
         Object.prototype.hasOwnProperty.call(proto, 'hasActiveSubscription')) {
-      pO = proto.hasActiveSubscription;
-      pP = wrapped(pO);
-      pH = proto;
-      proto.hasActiveSubscription = pP;
+      var original = proto.hasActiveSubscription;
+      var patched = wrapped(original);
+      try {
+        proto.hasActiveSubscription = patched;
+        pO = original;
+        pP = patched;
+        pH = proto;
+      } catch (e) {} /* frozen prototype: fall through to the own-property path */
     }
     /* ... but the site may define the method as an own property instead */
     if (oH !== am && Object.prototype.hasOwnProperty.call(am, 'hasActiveSubscription')) {
@@ -118,6 +131,19 @@
     var text = document.createElement('span');
     text.className = 'mwri-free-bar-text';
     text.textContent = BANNER_TEXT;
+    /* the bar scrolls to the movie list on click; make that action keyboard reachable too
+       (the bar itself stays role="status", so screen readers still announce the message) */
+    text.setAttribute('role', 'button');
+    text.setAttribute('tabindex', '0');
+    text.setAttribute('aria-label', BANNER_TEXT + ' — نمایش فهرست فیلم‌ها');
+    text.addEventListener('keydown', function (ev) {
+      if (!ev) return;
+      if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'Spacebar') {
+        if (ev.preventDefault) ev.preventDefault();
+        if (ev.stopPropagation) ev.stopPropagation();
+        scrollToMovies();
+      }
+    });
     var close = document.createElement('button');
     close.type = 'button';
     close.className = 'mwri-free-bar-close';
@@ -204,7 +230,8 @@
     hidePaidCtas();
   }
   function scheduleScan() {
-    if (scanTimer || !isActive()) return;
+    /* keep scanning even after the window closes: the next DOM update then triggers cleanup() */
+    if (scanTimer) return;
     scanTimer = window.setTimeout(flush, 120);
   }
   /* #modal-sources-container (index.html:410) and #mx-sub-qualities-list (index.html:1356) are
@@ -227,6 +254,7 @@
     try {
       if (unlockTimer) window.clearInterval(unlockTimer);
       if (scanTimer) window.clearTimeout(scanTimer);
+      if (expiryTimer) window.clearTimeout(expiryTimer);
       if (observer) observer.disconnect();
       removeBar();
       if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl);
@@ -238,13 +266,26 @@
       for (var j = 0; j < ctas.length; j++) {
         var orig = ctas[j].getAttribute('data-mwri-free-orig');
         if (orig !== null) ctas[j].textContent = orig;
+        ctas[j].removeAttribute('data-mwri-free-cta');
+        ctas[j].removeAttribute('data-mwri-free-orig');
       }
       if (pH && pH.hasActiveSubscription === pP) pH.hasActiveSubscription = pO;
       if (oH && oH.hasActiveSubscription === oP) oH.hasActiveSubscription = oO;
     } catch (e) {}
-    unlockTimer = scanTimer = observer = styleEl = barEl = null;
+    unlockTimer = scanTimer = expiryTimer = observer = styleEl = barEl = null;
     pH = pP = pO = oH = oP = oO = null;
     window.MwriFreeAccess.active = false;
+  }
+
+  /* A single setTimeout cannot reach 2027-01-20 from today (~50 days away, the cap is ~24.8
+     days), so wake up in capped steps and re-arm until the window closes. */
+  function scheduleExpiry() {
+    var left = FREE_UNTIL - Date.now();
+    if (left <= 0) { cleanup(); return; }
+    expiryTimer = window.setTimeout(function () {
+      expiryTimer = null;
+      scheduleExpiry();
+    }, Math.min(left + 1000, 6 * 60 * 60 * 1000));
   }
 
   /* boot */
@@ -264,9 +305,8 @@
       hidePaidCtas();
       scan();
       startObserver();
-      /* flip back the moment the window closes (only if it fits one setTimeout) */
-      var left = FREE_UNTIL - Date.now();
-      if (left > 0 && left < 2147483647) window.setTimeout(cleanup, left + 1000);
+      /* flip back the moment the window closes (chained timers: see scheduleExpiry) */
+      scheduleExpiry();
     } catch (e) {}
   }
 

@@ -182,8 +182,17 @@ export function renderPaymentReceiptHtml({ success, transId, factorId, planTitle
  * Handle POST /api/discounts/validate
  */
 export async function handleValidateDiscount(request, env) {
+    let body;
     try {
-        const { code, plan } = await request.json();
+        body = await request.json();
+    } catch (e) {
+        // A malformed body used to fall through to the generic catch and answer
+        // 500 with the JSON parser's own message ("Expected property name…").
+        return jsonResponse({ error: 'درخواست نامعتبر است.' }, 400, request);
+    }
+
+    try {
+        const { code, plan } = body || {};
         if (!code || typeof code !== 'string') {
             return jsonResponse({ error: 'کد تخفیف مشخص نشده است.' }, 400, request);
         }
@@ -220,7 +229,8 @@ export async function handleValidateDiscount(request, env) {
             planScope: discount.plan_scope
         }, 200, request);
     } catch (err) {
-        return jsonResponse({ error: 'خطا در اعتبارسنجی کد تخفیف: ' + err.message }, 500, request);
+        console.error('[payments] discount validation failed:', err);
+        return jsonResponse({ error: 'خطا در اعتبارسنجی کد تخفیف. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }
 
@@ -244,8 +254,15 @@ export async function handlePayRequest(request, env) {
         return jsonResponse({ error: 'شما در حال حاضر فاکتورهای پرداخت در انتظار دارید. لطفاً فاکتور قبلی را تکمیل کنید یا ۱۰ دقیقه دیگر تلاش نمایید.' }, 429, request);
     }
 
+    let body;
     try {
-        const { plan, discountCode } = await request.json();
+        body = await request.json();
+    } catch (e) {
+        return jsonResponse({ error: 'درخواست نامعتبر است.' }, 400, request);
+    }
+
+    try {
+        const { plan, discountCode } = body || {};
         const planObj = SUBSCRIPTION_PLANS[plan];
         if (!planObj) {
             return jsonResponse({ error: 'پلن اشتراک انتخابی نامعتبر است.' }, 400, request);
@@ -365,7 +382,7 @@ export async function handlePayRequest(request, env) {
                 '-3': 'آدرس بازگشت (redirect) نامعتبر است.',
                 '-4': 'درگاه در حالت آزمایشی است یا فاکتور تکراری است.'
             };
-            const errorReason = bitpayErrors[String(idGetNum)] || `پاسخ نامعتبر از درگاه: ${rawResponse}`;
+            const errorReason = bitpayErrors[String(idGetNum)] || 'پاسخ نامعتبر از درگاه پرداخت.';
             return jsonResponse({ error: `خطا در اتصال به درگاه بانکی: ${errorReason}` }, 502, request);
         }
 
@@ -382,7 +399,8 @@ export async function handlePayRequest(request, env) {
             planTitle: planObj.title
         }, 200, request);
     } catch (err) {
-        return jsonResponse({ error: 'خطای سرور در ایجاد تراکنش: ' + err.message }, 500, request);
+        console.error('[payments] create transaction failed:', err);
+        return jsonResponse({ error: 'خطای سرور در ایجاد تراکنش. لطفاً دوباره تلاش کنید.' }, 500, request);
     }
 }
 
@@ -467,10 +485,27 @@ export async function handlePayCallback(request, env) {
         return jsonResponse({ error: 'درگاه پرداخت پیکربندی نشده است' }, 503, request);
     }
 
+    // Invoice identity check (anti-underpay). BitPay's `gateway-result-second` only
+    // answers "this api key owns trans_id/id_get"; it does NOT report the paid
+    // amount, and this handler never compares amounts. So without this rule a payer
+    // could buy a cheap 1-month invoice, then call
+    // /api/pay/callback?factorId=<their own 12-month invoice>&trans_id=<1-month
+    // trans_id>&id_get=<1-month id_get>: the gateway verifies that pair, and the
+    // expensive invoice would be completed and credited. The id_get stored on the
+    // invoice therefore wins over the one in the query string: the verify call is
+    // always made with the invoice's own id_get, so a transaction belonging to a
+    // different invoice cannot verify here. (A missing stored id_get — legacy rows
+    // only — still falls back to the supplied value so old callbacks keep working.)
+    const invoiceIdGet = payment.id_get ? String(payment.id_get) : '';
+    const suppliedIdGet = idGet ? String(idGet) : '';
+    if (invoiceIdGet && suppliedIdGet && suppliedIdGet !== invoiceIdGet) {
+        console.warn('[payments] callback id_get does not belong to this invoice; verifying with the invoice value instead');
+    }
+
     const verifyForm = new URLSearchParams({
         api: apiKey,
         trans_id: String(transId),
-        id_get: String(idGet || payment.id_get)
+        id_get: invoiceIdGet || suppliedIdGet
     });
 
     let verifyText = '';
@@ -485,15 +520,42 @@ export async function handlePayCallback(request, env) {
         });
         verifyText = (await verifyRes.text()).trim();
     } catch (e) {
-        verifyText = 'fetch_error: ' + e.message;
+        // Never put the gateway/network error text into the public receipt page.
+        console.error('[payments] gateway verification request failed:', e);
+        verifyText = '';
     }
 
     if (verifyText === '1') {
-        await env.DB.prepare(`
+        // Idempotency (money path): two duplicate callbacks (browser redirect plus a
+        // gateway retry, or two concurrent hits) used to both read status='pending',
+        // both verify '1' and BOTH extend the subscription — one payment credited
+        // twice. Claim the transition atomically instead; only the request whose
+        // UPDATE actually changed a non-completed row may credit the user / coupon.
+        const completion = await env.DB.prepare(`
             UPDATE payments 
             SET status = 'completed', trans_id = ?, card_num = ?, verified_at = CURRENT_TIMESTAMP 
-            WHERE id = ?
+            WHERE id = ? AND status <> 'completed'
         `).bind(String(transId), cardNum ? String(cardNum) : null, payment.id).run();
+
+        // Credit unless D1 explicitly reports that zero rows changed (i.e. a parallel
+        // callback already completed this invoice). Missing meta must not lose money.
+        const justCompleted = !(completion && completion.meta && completion.meta.changes === 0);
+
+        if (!justCompleted) {
+            const existingUser = await env.DB.prepare('SELECT subscription_expires_at FROM users WHERE id = ?').bind(payment.user_id).first();
+            return new Response(renderPaymentReceiptHtml({
+                success: true,
+                transId: String(transId),
+                factorId: payment.factor_id,
+                planTitle: planObj.title,
+                amountTomans: payment.amount_tomans,
+                expiresAt: existingUser ? existingUser.subscription_expires_at : null,
+                cardNum: cardNum ? String(cardNum) : null
+            }), {
+                status: 200,
+                headers: { 'Content-Type': 'text/html; charset=utf-8' }
+            });
+        }
 
         if (payment.discount_code) {
             await env.DB.prepare('UPDATE discount_codes SET used_count = used_count + 1 WHERE code = ?').bind(payment.discount_code).run().catch(() => {});
@@ -531,7 +593,9 @@ export async function handlePayCallback(request, env) {
             headers: { 'Content-Type': 'text/html; charset=utf-8' }
         });
     } else {
-        await env.DB.prepare("UPDATE payments SET status = 'failed', trans_id = ? WHERE id = ?").bind(String(transId), payment.id).run();
+        // Never downgrade an invoice that a parallel callback already completed
+        // (one duplicate can lose the gateway answer while the other succeeds).
+        await env.DB.prepare("UPDATE payments SET status = 'failed', trans_id = ? WHERE id = ? AND status <> 'completed'").bind(String(transId), payment.id).run();
 
         const bitpayVerifyErrors = {
             '-1': 'کلید api معتبر نیست.',
@@ -539,7 +603,7 @@ export async function handlePayCallback(request, env) {
             '-3': 'شناسه پرداخت (id_get) نامعتبر است.',
             '-4': 'تراکنش یافت نشد یا در حالت پرداخت‌نشده قرار دارد.'
         };
-        const detailErr = bitpayVerifyErrors[verifyText] || `کد نتیجه درگاه: ${verifyText}`;
+        const detailErr = bitpayVerifyErrors[verifyText] || 'پاسخ درگاه تأیید نشد.';
 
         return new Response(renderPaymentReceiptHtml({
             success: false,

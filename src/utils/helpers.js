@@ -221,7 +221,25 @@ export function isAllowedStreamUrl(rawUrl) {
         }
 
         // 2. Media server domain whitelist
+        //
+        // The content provider rotates its CDN hostnames. This list went stale once
+        // and `/api/stream` answered 403 for ~97% of the catalog (the catalog had
+        // moved to dlserver1010/9090/8080.info, gapfilm.ir, findpics.ir, uploding.sbs)
+        // even for logged-in users — a silent "can't play anything" outage.
+        //
+        // Keep this list in sync with reality: `node tools/report-media-hosts.mjs`
+        // prints every host currently used by the catalog, so a provider migration
+        // can be spotted and added here instead of being discovered by users.
         const allowedMediaDomains = [
+            // current families (verified 2026-12)
+            'dlserver1010.info',
+            'dlserver9090.info',
+            'dlserver8080.info',
+            'dlserver7070.info',
+            'gapfilm.ir',
+            'findpics.ir',
+            'uploding.sbs',
+            // legacy families still referenced by older catalog entries
             'giftmond.ir',
             'dl150m.info',
             'dl175m.info',
@@ -231,7 +249,14 @@ export function isAllowedStreamUrl(rawUrl) {
             'server-hi-speed-iran.info'
         ];
 
-        const isWhitelisted = allowedMediaDomains.some(d => hostname === d || hostname.endsWith('.' + d));
+        // The provider also uses numbered variants of the same family
+        // (e.g. node146.dlserver9090.info, peer.tct.149.dlserver1010.info), which the
+        // suffix list above already covers; this pattern covers future numbers.
+        const mediaFamilyPattern = /\.(?:dlserver\d{4}\.info|dlserver\.\w+)$/;
+
+        const isWhitelisted =
+            allowedMediaDomains.some((d) => hostname === d || hostname.endsWith('.' + d)) ||
+            mediaFamilyPattern.test(hostname);
         if (!isWhitelisted) {
             return false;
         }

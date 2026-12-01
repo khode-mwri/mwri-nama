@@ -195,25 +195,34 @@ class CommentsManager {
             return;
         }
 
-        const token = window.authManager?.sessionToken;
-        if (!token) {
+        // Login state must come from the cookie-backed session (authManager.isLoggedIn()
+        // -> currentUser), NOT from authManager.sessionToken: after the first
+        // /api/auth/me, auth.js deliberately drops the token from localStorage and
+        // continues on the HttpOnly session cookie, so on the next page load
+        // `sessionToken` is null while the user is still logged in.
+        const auth = window.authManager;
+        if (!auth || !auth.isLoggedIn()) {
             window.app.requireAuth('برای ثبت نظر ابتدا وارد حساب خود شوید.');
             return;
         }
+        // The session cookie (sent below via credentials: 'same-origin') is what
+        // authenticates this request; the bearer header is only an extra for the
+        // in-memory token and must not be sent as the string "Bearer null".
+        const token = auth.sessionToken;
 
         if (submitBtn) {
             submitBtn.disabled = true;
             submitBtn.textContent = 'در حال ثبت در پایگاه داده...';
         }
 
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = 'Bearer ' + token;
+
         try {
             const res = await fetch('/api/comments', {
                 method: 'POST',
                 credentials: 'same-origin',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': 'Bearer ' + token
-                },
+                headers,
                 body: JSON.stringify({
                     movie_id: String(movieId),
                     rating: this.currentRating,

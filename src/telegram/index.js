@@ -353,7 +353,21 @@ Content: ${targetItem.desc}
 ❌ طول کل متن حتماً زیر ۹۰۰ کاراکتر باشد تا همراه با عکس در کپشن تلگرام جا شود.
 ❌ فقط و فقط کد نهایی HTML پست را بدون هیچ توضیح اضافی تولید کن.`;
 
-        let caption = await callGemini(prompt, env, 1000);
+        // The story is already pre-reserved in `telegram_news`. If the AI rewrite
+        // fails (missing/invalid GEMINI_API_KEY, every model failing) the reservation
+        // must be released, otherwise the story is recorded as «already posted»
+        // forever, and the 20-minute pacing check then keeps the channel silent.
+        // After the Telegram request has been dispatched the reservation is kept on
+        // purpose: a lost response must never turn into a double post.
+        let caption;
+        try {
+            caption = await callGemini(prompt, env, 1000);
+        } catch (e) {
+            if (env.DB && preReserved) {
+                try { await env.DB.prepare('DELETE FROM telegram_news WHERE id = ?').bind(targetItem.link).run(); } catch (e2) {}
+            }
+            throw e;
+        }
 
         // Anti-hallucination sanitization: if the source didn't explicitly mention 2024 or 2023, clean up hallucinated past years
         const rawSource = `${targetItem.title} ${targetItem.desc}`;
@@ -363,6 +377,20 @@ Content: ${targetItem.desc}
         if (!rawSource.includes('2023')) {
             caption = caption.replace(/\b2023\b|۲۰۲۳/g, String(currentYear));
         }
+
+        // The button row for news posts. This used to be a local `const` in this
+        // function; the credentials-hardening commit (6b76da5) removed it while
+        // leaving both `reply_markup: replyMarkup` references in place, so every
+        // news dispatch threw `ReferenceError: replyMarkup is not defined` (and the
+        // text-only branch additionally referenced the removed `token`). Keep the
+        // definition here and the bot token as `botToken`.
+        const replyMarkup = {
+            inline_keyboard: [
+                [
+                    { text: '🍿 تماشای آنلاین فیلم و سریال در موری‌فلیکس', url: 'https://mwri.app' }
+                ]
+            ]
+        };
 
         let tgRes;
         if (targetItem.imageUrl) {
@@ -379,7 +407,7 @@ Content: ${targetItem.desc}
                 })
             });
         } else {
-            tgRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+            tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
