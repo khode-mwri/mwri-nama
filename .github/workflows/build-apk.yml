@@ -35,11 +35,18 @@ on:
     inputs:
       version_name:
         description: >-
-          Version name used in the APK file name (e.g. 1.2.3). Leave empty to use the pushed tag
-          (without the leading "v") or the versionName declared in app/android/app/build.gradle.
+          Version name used in the APK file name and the release tag (e.g. 1.1.0). Leave empty to use
+          the versionName declared in app/android/app/build.gradle.
         required: false
         default: ''
         type: string
+      publish:
+        description: >-
+          Publish a GitHub Release. Off by default: builds accumulate as artifacts and a release is
+          cut deliberately, once per batch of changes — never per small commit.
+        required: false
+        default: false
+        type: boolean
   pull_request:
     branches:
       - main
@@ -69,6 +76,8 @@ jobs:
     name: Build APK
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      version_name: ${{ steps.meta.outputs.version_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -162,11 +171,16 @@ jobs:
           fi
 
           if [ -z "$version" ]; then
-            # No tag, no dispatch input, and build.gradle uses a conditional versionName
-            # (so the sed above finds nothing): fall back to a monotonic label instead of
-            # the meaningless 0.0.0 that shipped in the first artifact.
-            version="1.0.${RUN_NUMBER}"
-            source="run number fallback"
+            # Dispatch with an empty version_name: releases are cut deliberately and in
+            # batches, so a readable default beats a run-number label. Bump this line when
+            # a batch ships a meaningful feature set.
+            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              version="1.1.0"
+              source="workflow default"
+            else
+              version="1.0.${RUN_NUMBER}"
+              source="run number fallback"
+            fi
           fi
 
           # Keep the artifact name portable: letters, digits, dot, dash, underscore only.
@@ -438,12 +452,13 @@ jobs:
           echo "keystore removed from the workspace"
 
   # ---------------------------------------------------------------------------------------------------
-  # Publishing happens in its own job so that `contents: write` is only granted where it is needed.
+  # Publishing is deliberate, not automatic. Tag pushes and ordinary runs only produce artifacts;
+  # a release is cut from a manual dispatch with publish=true, once per batch of changes.
   # ---------------------------------------------------------------------------------------------------
   release:
     name: Publish GitHub Release
     needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -473,9 +488,13 @@ jobs:
       - name: Create or update the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
         run: |
           set -euo pipefail
+          # Dispatch-only publishing: the tag is derived from the resolved version, and
+          # `gh release create --target` makes it point at this run's commit.
+          TAG="v${VERSION_NAME}"
+          echo "publishing ${TAG} at ${GITHUB_SHA}"
           mapfile -t apks < <(find dist -maxdepth 1 -type f -name '*.apk' | sort)
           if [ "${#apks[@]}" -eq 0 ]; then
             echo "::error title=No APK in artifact::The build artifact did not contain an APK."
@@ -534,8 +553,9 @@ jobs:
             # --draft=false also publishes a draft left behind by an interrupted first attempt.
             gh release edit "$TAG" --draft=false --title "MwriFlix ${TAG}" --notes-file release-notes.md "${prerelease_args[@]}"
           else
+            # --target creates the tag on this run's commit (dispatch runs have no tag yet).
             gh release create "$TAG" "${apks[@]}" dist/SHA256SUMS.txt \
-              --verify-tag \
+              --target "$GITHUB_SHA" \
               --title "MwriFlix ${TAG}" \
               --notes-file release-notes.md \
               --generate-notes \
@@ -548,5 +568,5 @@ jobs:
           {
             echo "### GitHub Release"
             echo ""
-            echo "Published assets for \`${{ github.ref_name }}\` from run ${{ github.run_number }}."
+            echo "Published assets for \`${{ needs.build.outputs.version_name }}\` from run ${{ github.run_number }}."
           } >> "$GITHUB_STEP_SUMMARY"
