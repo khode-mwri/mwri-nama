@@ -305,6 +305,8 @@ const adminUser = await getAuthUser(request, env.DB);
                 }
 
                 // POST /api/admin/telegram/send (Trigger Telegram Movie Recommendation)
+                // ?dry=1 builds the exact sendPhoto/sendMessage payload and returns it as JSON
+                // without calling Telegram and without touching D1 (owner-side formatting check).
                 if (url.pathname === '/api/admin/telegram/send' && request.method === 'POST') {
                     try {
                         const parsedBody = await readJsonBody(request, { allowEmpty: true });
@@ -313,8 +315,18 @@ const adminUser = await getAuthUser(request, env.DB);
                         }
                         let targetMovieId = null;
                         if (parsedBody.data && parsedBody.data.movieId) targetMovieId = parsedBody.data.movieId;
+                        const dryParam = (url.searchParams.get('dry') || '').toLowerCase();
+                        const dry = dryParam === '1' || dryParam === 'true' || (parsedBody.data && parsedBody.data.dry === true);
 
-                        const result = await sendDailyMovieToTelegram(env, targetMovieId);
+                        const result = await sendDailyMovieToTelegram(env, targetMovieId, { dryRun: dry });
+                        if (result.dryRun) {
+                            return jsonResponse({
+                                success: true,
+                                dryRun: true,
+                                message: 'پیش‌نمایش ساخته شد؛ هیچ پیامی به تلگرام ارسال نشد و در دیتابیس هم ثبت نشد.',
+                                result
+                            });
+                        }
                         if (result.skipped) {
                             return jsonResponse({
                                 success: false,

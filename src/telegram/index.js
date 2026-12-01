@@ -266,6 +266,11 @@ export function clampHtml(html, max = CAPTION_LIMIT) {
         const amp = head.lastIndexOf('&');
         if (amp >= 0 && head.indexOf(';', amp) === -1 && next > amp) next = amp;
 
+        // The word-boundary / entity back-offs above may land inside a tag again
+        // (e.g. `<blockquote expandable>` contains a space), so re-check.
+        const insideAfterBackOff = tagTokens.find((token) => token.tag !== null && token.start < next && next < token.end);
+        if (insideAfterBackOff) next = insideAfterBackOff.start;
+
         // Never split a surrogate pair (emoji) in half.
         if (next > 0 && next < src.length) {
             const code = src.charCodeAt(next - 1);
@@ -293,6 +298,22 @@ function hashtagToken(value) {
 }
 
 /**
+ * The provider description is a one-line field sheet (`نام فارسی: … | ژانر: … | …`),
+ * so extracted labels keep a trailing `|`, `-` or `،`. Strip those separators from both
+ * ends, otherwise the caption reads «رستگاری در شاوشنک | (1994)».
+ */
+function cleanLabel(value) {
+    return normalizeSpace(value)
+        .replace(/^[|\/\\\s،:;•\-–—]+/u, '')
+        .replace(/[|\/\\\s،:;•\-–—]+$/u, '');
+}
+
+/** Latin digits → Persian digits (used for ranks: «رتبه ۱ از ۲۵۰»). */
+export function toPersianDigits(value) {
+    return String(value ?? '').replace(/[0-9]/g, (digit) => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)]);
+}
+
+/**
  * Build the movie/series caption.
  *
  * Every interpolated value is escaped here — the template itself is the only source
@@ -300,17 +321,17 @@ function hashtagToken(value) {
  * expandable 2–3 line plot blockquote, crew/audio line, hashtags, channel id.
  */
 export function buildMovieCaption(fields = {}) {
-    const persianTitle = normalizeSpace(fields.persianTitle);
-    const originalTitle = normalizeSpace(fields.originalTitle);
+    const persianTitle = cleanLabel(fields.persianTitle);
+    const originalTitle = cleanLabel(fields.originalTitle);
     const title = persianTitle || originalTitle || 'پیشنهاد ویژه';
-    const year = normalizeSpace(fields.year);
-    const imdb = normalizeSpace(fields.imdb);
-    const genres = normalizeSpace(fields.genres);
-    const kind = normalizeSpace(fields.kind) || 'فیلم سینمایی';
-    const director = normalizeSpace(fields.director);
-    const stars = normalizeSpace(fields.stars);
-    const audio = normalizeSpace(fields.audio);
-    const rank = normalizeSpace(fields.rank);
+    const year = cleanLabel(fields.year);
+    const imdb = cleanLabel(fields.imdb);
+    const genres = cleanLabel(fields.genres);
+    const kind = cleanLabel(fields.kind) || 'فیلم سینمایی';
+    const director = cleanLabel(fields.director);
+    const stars = cleanLabel(fields.stars);
+    const audio = cleanLabel(fields.audio);
+    const rank = cleanLabel(fields.rank);
     const plot = trimAtWordBoundary(sanitizeProse(fields.plot), 300);
 
     const lines = [];
@@ -358,7 +379,7 @@ export function buildNewsCaption(fields = {}) {
     const lines = [];
     lines.push(`🔥 <b>${escapeHtml(headline || 'خبر تازه سینما')}</b>`);
     if (summary) lines.push('', escapeHtml(summary));
-    if (source) lines.push(`📡 منبع: ${escapeHtml(source)}`);
+    if (source) lines.push('', `📡 منبع: ${escapeHtml(source)}`);
     lines.push('▫️ #اخبار_سینما #هالیوود #Mwriflix');
     lines.push('🆔 @Mwriflix • مرجع فیلم و سریال بدون سانسور');
 
@@ -373,6 +394,8 @@ export function buildNewsCaption(fields = {}) {
 // converted to MP4 (losing quality), so both are refused here.
 export const PHOTO_ACCEPTED_TYPES = new Set(['image/jpeg', 'image/png', 'image/jpg']);
 export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+// Anything under 1 KB is a 1x1 pixel, a spacer or a lazy-load stub — never artwork.
+export const PHOTO_MIN_BYTES = 1024;
 export const PHOTO_PROBE_TIMEOUT_MS = 4000;
 const PHOTO_PROBE_TTL_MS = 6 * 60 * 60 * 1000;
 const PHOTO_MEMO_MAX_ENTRIES = 200;
@@ -510,6 +533,8 @@ async function probeCandidateOnce(url) {
         if (!Number.isFinite(parsed) || parsed < 0) return reject(`length-invalid:${rawLength}`);
         if (parsed === 0) return reject('length-zero');
         if (parsed > PHOTO_MAX_BYTES) return reject(`too-large:${parsed}`);
+        // A real poster/backdrop is >= tens of KB; a 1x1 pixel or spacer is a few hundred bytes.
+        if (!ranged && parsed < PHOTO_MIN_BYTES) return reject(`too-small:${parsed}`);
         bytes = parsed;
     }
     if (ranged && response.status !== 206 && bytes !== null && bytes > PHOTO_MAX_BYTES) {
@@ -1011,8 +1036,9 @@ function isSimilarStory(titleA, titleB) {
     return hasSharedEntity || common >= 2 || overlap >= 0.35;
 }
 
-export async function processHollywoodNews(env, force = false) {
+export async function processHollywoodNews(env, force = false, options = {}) {
     const botToken = env && env.TELEGRAM_BOT_TOKEN;
+    const dryRun = isDryRun(env, options);
     if (!botToken) {
         logMissingConfig('TELEGRAM_BOT_TOKEN');
         return { skipped: true, reason: 'سرویس تلگرام پیکربندی نشده است.' };
@@ -1024,15 +1050,19 @@ export async function processHollywoodNews(env, force = false) {
 
     if (env.DB) await ensureD1(env.DB);
 
-    // 0. Distributed Atomic Lock: Ensure only ONE worker executes news dispatch at any instant
-    const hasLock = await acquireLock(env.DB, 'tg_news_dispatch', 90);
-    if (!hasLock) {
-        return { skipped: true, reason: 'پردازش خبر دیگری هم‌اکنون توسط نمونه موازی در حال اجراست.' };
+    // 0. Distributed Atomic Lock: Ensure only ONE worker executes news dispatch at any instant.
+    // A dry run never takes the lock: it publishes nothing and must not block a real cycle.
+    let hasLock = false;
+    if (!dryRun) {
+        hasLock = await acquireLock(env.DB, 'tg_news_dispatch', 90);
+        if (!hasLock) {
+            return { skipped: true, reason: 'پردازش خبر دیگری هم‌اکنون توسط نمونه موازی در حال اجراست.' };
+        }
     }
 
     try {
         // 1. Pacing Control: News must not be posted more frequently than every 20-30 minutes (unless force=true)
-        if (env.DB && !force) {
+        if (env.DB && !force && !dryRun) {
             try {
                 const recent = await env.DB.prepare(
                     "SELECT created_at FROM telegram_news WHERE datetime(created_at, '+20 minutes') > CURRENT_TIMESTAMP ORDER BY created_at DESC LIMIT 1"
@@ -1086,21 +1116,24 @@ export async function processHollywoodNews(env, force = false) {
             };
         }
 
-        // 2. Atomic Pre-Reservation in D1: Reserve news URL BEFORE calling Gemini and Telegram!
+        // 2. Atomic Pre-Reservation in D1: reserve the news URL BEFORE calling Gemini or
+        // Telegram. `INSERT OR IGNORE` + `meta.changes` is the whole race guard: only the
+        // isolate whose insert actually created a row (changes > 0) may post. The old
+        // `|| ins.success` treated a statement that wrote nothing as a successful
+        // reservation, which is exactly how a second isolate could dispatch the same story.
         let preReserved = false;
-        if (env.DB) {
+        if (env.DB && !dryRun) {
             try {
                 const ins = await env.DB.prepare(
-                    'INSERT INTO telegram_news (id, url, title, source, published_at) VALUES (?, ?, ?, ?, ?)'
+                    'INSERT OR IGNORE INTO telegram_news (id, url, title, source, published_at) VALUES (?, ?, ?, ?, ?)'
                 ).bind(targetItem.link, targetItem.link, targetItem.title, targetItem.source, targetItem.pubDate ? targetItem.pubDate.toISOString() : null).run();
-                preReserved = (ins.meta?.changes > 0 || ins.success);
+                preReserved = (ins.meta?.changes ?? 0) > 0;
             } catch (e) {
                 return { skipped: true, reason: 'این خبر هم‌اکنون یا قبلاً توسط نمونه دیگری در حال ارسال بوده است.' };
             }
-        }
-
-        if (!targetItem.imageUrl) {
-            targetItem.imageUrl = await extractOgImage(targetItem.link);
+            if (!preReserved) {
+                return { skipped: true, reason: 'این خبر هم‌اکنون توسط نمونه دیگری رزرو شده است.' };
+            }
         }
 
         const timeAgoMin = Math.max(1, Math.round((Date.now() - targetItem.pubTime) / 60000));
@@ -1111,53 +1144,71 @@ export async function processHollywoodNews(env, force = false) {
         const currentYear = nowTehran.getUTCFullYear();
         const isQuietHours = tehranHour >= 1 && tehranHour < 8;
 
-        // Rewrite using Gemini (fresh, captivating cinema journalism for today's breaking news)
-        const prompt = `شما یک روزنامه‌نگار و سردبیر ارشد سینمایی برای کانال تلگرام سینمایی @Mwriflix هستید.
-وظیفه شما تبدیل این خبر انگلیسی سینمای جهان/هالیوود به یک پست خبری تلگرامی فوق‌العاده جذاب، ژورنالی، روان، پرکشش و کاملاً به‌روز به زبان فارسی است.
+        // Rewrite with Gemini, then rebuild the post from data + escaped prose. The model
+        // supplies plain text only; the HTML shell (bold headline, source line, hashtags) is
+        // built here, so a hallucinated tag or a stray `<` can never break the caption.
+        const prompt = `شما یک روزنامه‌نگار ارشد سینمایی برای کانال تلگرام سینمایی @Mwriflix هستید.
+این خبر انگلیسی سینمای جهان/هالیوود را به یک پست خبری جذاب، ژورنالی و روان به زبان فارسی تبدیل کنید.
 
 عنوان و متن خبر:
 Title: ${targetItem.title}
 Content: ${targetItem.desc}
-زمان انتشار خبر اصلی: مربوط به ساعات اخیر امروز (${timeAgoStr}) در سال جاری (${currentYear})
+انتشار خبر: ${timeAgoStr} — سال جاری: ${currentYear}
 
-قوانین و فرمت‌بندی پست (دقیقاً با تگ‌های HTML تلگرام):
-۱. تیتر اول: با ایموجی مرتبط و فونت <b>Bold</b> شروع شود.
-۲. بدنه خبر: متنی گیرا، حرفه‌ای و هیجان‌انگیز به زبان فارسی در ۲ یا ۳ پاراگراف کوتاه و تمیز که تمام ابعاد و جزئیات خبر، حواشی، اظهارات چهره‌ها و آینده پروژه را با نگارشی روان شرح دهد. لحن متن باید کاملاً زنده، دست‌اول و به عنوان خبر داغ و تازه امروز روایت شود.
-۳. هشتگ‌ها:
-▫️ #نام_سلبریتی_فارسی #CelebrityEnglishName #نام_فیلم #اخبار_سینما #هالیوود #Mwriflix
-🆔 @Mwriflix • مرجع فیلم و سریال بدون سانسور
+خروجی را دقیقاً در دو بخش و فقط به صورت «متن سادهٔ فارسی» بدهید:
+خط ۱: یک تیتر کوتاه و کوبنده (حداکثر ۸۵ کاراکتر).
+خط ۲: خالی.
+خط ۳ به بعد: ۲ تا ۳ جملهٔ خبری روان، دقیق و هیجان‌انگیز (مجموعاً حداکثر ۳۰۰ کاراکتر).
 
-ممنوعیت‌های اکید:
-❌ به هیچ عنوان سال‌های گذشته (مانند ۲۰۲۴، ۲۰۲۳، ۲۰۲۲ یا قبل‌تر) را به عنوان سال برگزاری یا تاریخ این رویداد در متن یا تیتر قرار ندهید! این رویداد/خبر کاملاً جدید و مربوط به سال جاری (${currentYear}) است.
-❌ به هیچ عنوان نام یا لینک منبع خارجی (مانند Variety، Deadline، هالیوود ریپورتر و...) در متن پست ذکر نشود.
-❌ به هیچ عنوان کادرهای قالبی و کلیشه‌ای مانند «• موضوع:»، «• چهره خبر:»، «• نکته محوری:» قرار ندهید. خبر باید مثل یک گزارش جذاب و پیوسته روایت شود.
-❌ طول کل متن حتماً زیر ۹۰۰ کاراکتر باشد تا همراه با عکس در کپشن تلگرام جا شود.
-❌ فقط و فقط کد نهایی HTML پست را بدون هیچ توضیح اضافی تولید کن.`;
+قوانین سخت:
+❌ هیچ تگ HTML، هیچ علامت Markdown (ستاره، شارپ، آندرلاین) و هیچ بولد ننویسید.
+❌ سال‌های گذشته (۲۰۲۴، ۲۰۲۳ یا قبل‌تر) را سال این رویداد ننویسید؛ خبر مربوط به ${currentYear} است.
+❌ نام رسانه‌های خارجی (Variety، Deadline، هالیوود ریپورتر) و هیچ آدرس اینترنتی را ذکر نکنید.
+❌ هشتگ، @mention و قالب‌های کلیشه‌ای مثل «موضوع:» یا «نکته محوری:» اضافه نکنید.
+❌ هیچ توضیح اضافه‌ای بیرون از این دو بخش ننویسید.`;
 
-        // The story is already pre-reserved in `telegram_news`. If the AI rewrite
-        // fails (missing/invalid GEMINI_API_KEY, every model failing) the reservation
-        // must be released, otherwise the story is recorded as «already posted»
-        // forever, and the 20-minute pacing check then keeps the channel silent.
+        // The story is already pre-reserved in `telegram_news`. If the rewrite fails
+        // (missing/invalid GEMINI_API_KEY, every model failing) the reservation must be
+        // released, otherwise the story is recorded as «already posted» forever and the
+        // 20-minute pacing check then keeps the channel silent.
         // After the Telegram request has been dispatched the reservation is kept on
         // purpose: a lost response must never turn into a double post.
-        let caption;
+        let rewrite = '';
         try {
-            caption = await callGemini(prompt, env, 1000);
+            rewrite = await callGemini(prompt, env, 600);
         } catch (e) {
             if (env.DB && preReserved) {
                 try { await env.DB.prepare('DELETE FROM telegram_news WHERE id = ?').bind(targetItem.link).run(); } catch (e2) {}
             }
-            throw e;
+            console.error(`[telegram] op=news stage=rewrite ok=false desc="${summarizeTelegramError(e && e.message)}"`);
+            return { skipped: true, reason: 'تولید متن فارسی خبر ناموفق بود؛ این خبر رزرو نشد و در چرخهٔ بعدی دوباره بررسی می‌شود.' };
         }
 
-        // Anti-hallucination sanitization: if the source didn't explicitly mention 2024 or 2023, clean up hallucinated past years
+        const rewriteLines = String(rewrite).split(/\n+/).map((line) => line.trim()).filter(Boolean);
+        let headline = sanitizeProse(rewriteLines.shift() || '') || targetItem.title;
+        let summary = sanitizeProse(rewriteLines.join(' ')) || sanitizeProse(targetItem.desc);
+
+        // Anti-hallucination: if the source didn't explicitly mention 2024 or 2023, replace hallucinated past years.
         const rawSource = `${targetItem.title} ${targetItem.desc}`;
-        if (!rawSource.includes('2024')) {
-            caption = caption.replace(/\b2024\b|۲۰۲۴/g, String(currentYear));
+        const fixPastYear = (value) => {
+            let out = value;
+            if (!rawSource.includes('2024')) out = out.replace(/\b2024\b|۲۰۲۴/g, String(currentYear));
+            if (!rawSource.includes('2023')) out = out.replace(/\b2023\b|۲۰۲۳/g, String(currentYear));
+            return out;
+        };
+        headline = fixPastYear(headline);
+        summary = fixPastYear(summary);
+
+        // Photo chain: RSS media → article og:image → text-only. Each candidate is probed,
+        // so a 1×1 pixel or a lazy-load placeholder never reaches the channel.
+        let photo = { url: null, source: null, attempts: [] };
+        try {
+            photo = await resolveNewsPhoto(targetItem, { deadline: Date.now() + 12000 });
+        } catch (e) {
+            photo = { url: null, source: null, attempts: [] };
         }
-        if (!rawSource.includes('2023')) {
-            caption = caption.replace(/\b2023\b|۲۰۲۳/g, String(currentYear));
-        }
+
+        const caption = buildNewsCaption({ headline, summary, source: targetItem.source });
 
         // The button row for news posts. This used to be a local `const` in this
         // function; the credentials-hardening commit (6b76da5) removed it while
@@ -1173,46 +1224,50 @@ Content: ${targetItem.desc}
             ]
         };
 
-        let tgRes;
-        if (targetItem.imageUrl) {
-            tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    chat_id: TELEGRAM_CHAT_ID,
-                    photo: targetItem.imageUrl,
-                    caption: caption,
-                    parse_mode: 'HTML',
-                    reply_markup: replyMarkup,
-                    disable_notification: isQuietHours
-                })
-            });
-        } else {
-            tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    chat_id: TELEGRAM_CHAT_ID,
-                    text: caption,
-                    parse_mode: 'HTML',
-                    reply_markup: replyMarkup,
-                    disable_notification: isQuietHours
-                })
-            });
+        const payload = photo.url
+            ? { chat_id: TELEGRAM_CHAT_ID, photo: photo.url, caption, parse_mode: 'HTML', reply_markup: replyMarkup, disable_notification: isQuietHours }
+            : { chat_id: TELEGRAM_CHAT_ID, text: caption, parse_mode: 'HTML', reply_markup: replyMarkup, disable_notification: isQuietHours };
+
+        if (dryRun) {
+            // Dry run: return the exact payload the owner would have sent, and post nothing.
+            return {
+                dryRun: true,
+                method: photo.url ? 'sendPhoto' : 'sendMessage',
+                payload,
+                caption,
+                captionLength: caption.length,
+                photo: { url: photo.url, source: photo.source, attempts: photo.attempts },
+                news: { ...targetItem, pubDate: targetItem.pubDate?.toISOString(), timeAgo: timeAgoStr }
+            };
         }
 
-        const tgData = await tgRes.json();
-        if (!tgData.ok) {
-            // Clean up reservation if Telegram dispatch failed
+        const sendRes = await sendTelegramPost({
+            botToken,
+            caption,
+            photoUrl: photo.url,
+            replyMarkup,
+            disableNotification: isQuietHours,
+            meta: { op: 'news', photo_source: photo.source || 'none' }
+        });
+
+        if (!sendRes.ok) {
+            // Release the reservation so the story can be retried on a later cycle.
             if (env.DB && preReserved) {
-                try { await env.DB.prepare('DELETE FROM telegram_news WHERE id = ?').bind(targetItem.link).run(); } catch(e) {}
+                try { await env.DB.prepare('DELETE FROM telegram_news WHERE id = ?').bind(targetItem.link).run(); } catch (e) {}
             }
-            throw new Error(tgData.description || 'Error sending news to Telegram');
+            return {
+                skipped: true,
+                failed: true,
+                reason: `ارسال خبر به تلگرام ناموفق بود (${sendRes.code || 'network'}).`,
+                attempts: sendRes.attempts || 0
+            };
         }
 
         return {
             success: true,
-            messageId: tgData.result?.message_id,
+            messageId: sendRes.messageId,
+            sentAs: sendRes.sentAs,
+            photo: { source: photo.source, url: photo.url },
             news: {
                 ...targetItem,
                 pubDate: targetItem.pubDate?.toISOString(),
@@ -1220,7 +1275,7 @@ Content: ${targetItem.desc}
             }
         };
     } finally {
-        await releaseLock(env.DB, 'tg_news_dispatch');
+        if (hasLock) await releaseLock(env.DB, 'tg_news_dispatch');
     }
 }
 
@@ -1340,16 +1395,43 @@ export async function fetchTop250MovieCatalog(env) {
     return unique;
 }
 
-export async function sendCuratedItemToTelegram(env, type = 'movie', targetId = null) {
+export async function sendCuratedItemToTelegram(env, type = 'movie', targetId = null, options = {}) {
     const apiBase = env && env.UPSTREAM_API_BASE;
     const apiKey = env && env.UPSTREAM_API_KEY;
     const botToken = env && env.TELEGRAM_BOT_TOKEN;
+    const dryRun = isDryRun(env, options);
     if (!apiBase || !apiKey || !botToken) {
         logMissingConfig(!apiBase ? 'UPSTREAM_API_BASE' : (!apiKey ? 'UPSTREAM_API_KEY' : 'TELEGRAM_BOT_TOKEN'));
         return { skipped: true, reason: 'سرویس محتوای بالادست یا تلگرام پیکربندی نشده است.' };
     }
 
     if (env.DB) await ensureD1(env.DB);
+
+    // 0. ONE dispatcher at a time. Until now only the cron slot table was guarded, so a
+    // manual "send" from the admin panel could run concurrently with the 10-minute cron:
+    // both isolates read `telegram_posts` before either wrote it, both picked the same
+    // movie and the channel got it twice. Serialising the whole pick+post critical section
+    // removes that race; the D1 row in `telegram_posts` is still the permanent guard.
+    let dispatchLock = false;
+    if (!dryRun) {
+        // 300 s: a dispatch may include three TMDB lookups, up to 15 s of image probing and
+        // a Gemini round-trip. The old slot-only guard had no timeout at all, so a slow
+        // cycle could overlap the next one; this TTL is comfortably longer than a worst case.
+        dispatchLock = await acquireLock(env.DB, 'tg_movie_dispatch', 300);
+        if (!dispatchLock) {
+            return { skipped: true, reason: 'ارسال دیگری هم‌اکنون در حال اجراست؛ این درخواست تکراری بود.' };
+        }
+    }
+
+    try {
+        return await dispatchCuratedItem(env, type, targetId, { dryRun, apiBase, apiKey, botToken });
+    } finally {
+        if (dispatchLock) await releaseLock(env.DB, 'tg_movie_dispatch');
+    }
+}
+
+async function dispatchCuratedItem(env, type, targetId, context) {
+    const { dryRun, apiBase, apiKey, botToken } = context;
 
     // 1. Fetch ALL previously posted IDs and Titles from DB (both posts & slots) to guarantee ZERO duplicate posts
     let alreadyPostedIds = new Set();
@@ -1481,64 +1563,71 @@ export async function sendCuratedItemToTelegram(env, type = 'movie', targetId = 
     const starsMatch = desc.match(/(?:ستارگان|بازیگران)\s*:\s*([^:\n\r]+?)(?=\s*(?:فرمت|کیفیت|حجم|خلاصه|کارگردان|سازنده|پخش|شبکه|وضعیت)|$)/i);
     const countryMatch = desc.match(/(?:محصول کشور|محصول)\s*:\s*([^:\n\r]+?)(?=\s*(?:تاریخ انتشار|سال انتشار|رده سنی|زبان|کارگردان|سازنده|ستارگان|فرمت)|$)/i);
 
-    const persianName = persianMatch ? persianMatch[1].trim().replace(/^(?:دانلود\s+(?:فیلم|سریال)\s*)+/i, '').replace(/[,،\s]+$/, '') : '';
-    const director = directorMatch ? directorMatch[1].trim().replace(/[,،\s]+$/, '') : '';
-    const stars = starsMatch ? starsMatch[1].trim().replace(/[,،\s]+$/, '') : '';
-    const country = countryMatch ? countryMatch[1].trim().replace(/[,،\s]+$/, '') : (selectedItem.country && selectedItem.country[0]?.title) || 'آمریکا';
+    // `cleanLabel` strips the trailing `|` / `،` that the provider's field sheet leaves
+    // behind («نام فارسی: رستگاری در شاوشنک | ژانر: …» → «رستگاری در شاوشنک»).
+    const persianName = persianMatch ? cleanLabel(persianMatch[1].trim().replace(/^(?:دانلود\s+(?:فیلم|سریال)\s*)+/i, '')) : '';
+    const director = directorMatch ? cleanLabel(directorMatch[1]) : '';
+    const stars = starsMatch ? cleanLabel(starsMatch[1]) : '';
+    const country = countryMatch ? cleanLabel(countryMatch[1]) : cleanLabel((selectedItem.country && selectedItem.country[0]?.title) || 'آمریکا');
 
     // Check if dubbing is present
     const hasDubbing = /دوبله|دوزبانه|دو زبانه/i.test(desc);
     const audioStatus = hasDubbing ? 'دوبله فارسی اختصاصی + زیرنویس چسبیده SoftSub' : 'زیرنویس فارسی چسبیده SoftSub';
-    const rankInfo = selectedRank ? `جزو ۲۵۰ فیلم برتر تاریخ سینما (رتبه ${selectedRank}) • امتیاز ${selectedItem.imdb || '8.5'}/10 IMDb` : `امتیاز ${selectedItem.imdb || '8.5'}/10 IMDb`;
+    const genreText = (selectedItem.genres || []).map(g => g && g.title).filter(Boolean).join(' • ');
+    const rankInfo = selectedRank ? `رتبه ${toPersianDigits(selectedRank)} از ۲۵۰ فیلم برتر تاریخ سینما` : '';
+    const kind = type === 'movie' ? 'فیلم سینمایی' : 'سریال';
+    const plotSource = extractPlotFromDescription(desc) || normalizeSpace(stripHtml(desc));
 
-    // Generate prompt for Gemini
-    const curationPrompt = `شما سردبیر ارشد کانال سینمایی @Mwriflix هستید.
-وظیفه شما تولید یک پست معرفی ${type === 'movie' ? 'فیلم سینمایی' : 'سریال'} بسیار شیک، جذاب و بدون نقص به زبان فارسی بر اساس الگوی استاندارد زیر است.
+    // The model writes the plot paragraph ONLY; the caption's HTML shell (title, meta,
+    // blockquote wrapper, hashtags) is built locally. That is why no model output can
+    // introduce a broken tag or an unescaped `<` any more.
+    const plotPrompt = `شما سردبیر ارشد کانال سینمایی @Mwriflix هستید.
+یک پاراگراف کوتاه فارسی برای معرفی این ${kind} بنویسید.
 
 اطلاعات اثر:
 - عنوان انگلیسی: ${selectedItem.title}
 - عنوان فارسی: ${persianName || selectedItem.title}
-- سال ساخت: ${selectedItem.year || 'نامشخص'}
-- امتیاز: ${selectedItem.imdb || '8.5'}/10 IMDb
-- رتبه و افتخارات: ${rankInfo}
-- ژانر: ${(selectedItem.genres || []).map(g => g.title).join(' • ') || 'درام • هیجان‌انگیز'}
-- کارگردان / سازنده: ${director || 'نامشخص'}
-- ستارگان: ${stars || 'ستارگان برتر'}
-- کشور: ${country}
-- صدا و نسخه: ${audioStatus}
-- خلاصه داستان خام: ${desc}
+- سال: ${selectedItem.year || 'نامشخص'} • امتیاز IMDb: ${selectedItem.imdb || 'نامشخص'}
+- ژانر: ${genreText || 'درام'}
+- کارگردان: ${director || 'نامشخص'}
+- خلاصه داستان خام: ${plotSource}
 
-دستورالعمل دقیق قالب (HTML تلگرام):
-۱. خط اول: یک دیالوگ به‌یادماندنی و فلسفی یا یک هوک کوبنده مرتبط با این اثر همراه با ایموجی مناسب در تگ <b>.
-۲. خط دوم: 🎬 <b>${selectedItem.title} (${selectedItem.year || ''}) | ${persianName || selectedItem.title}</b>
-۳. خط سوم: 🏆 <b>${rankInfo}</b>
-۴. جدول مشخصات داخل <blockquote>:
-⭐️ <b>IMDb:</b> ${selectedItem.imdb || '8.5'} | 🍅 <b>Rotten:</b> (درصد تقریبی یا معتبر) | Ⓜ️ <b>Meta:</b> (نمره معتبر)
-⏳ <b>${type === 'movie' ? 'مدت' : 'تعداد فصل و قسمت'}:</b> ... | 🔞 <b>رده سنی:</b> ... | 🌍 ${country}
-🎭 <b>ژانر:</b> ...
-🎬 <b>${type === 'movie' ? 'کارگردان' : 'سازنده'}:</b> ${director || 'نامشخص'}
-👥 <b>ستارگان:</b> ${stars || 'ستارگان برتر'}
-🔊 <b>صدا:</b> ${audioStatus}
-۵. خط بعد: 🍷 <b>مود و اتمسفر:</b> (توصیف حس‌وحال اثر در چند کلمه جذاب)
-۶. خلاصه داستان دقیقاً در این قالب:
-<blockquote expandable>📝 <b>خلاصه داستان:</b>
-(خلاصه‌ای روان، هیجان‌انگیز و پرکشش در ۳-۴ خط)</blockquote>
-۷. هشتگ‌ها:
-▫️ #${(persianName || selectedItem.title).replace(/\s+/g, '_')} #${(selectedItem.title).replace(/[^a-zA-Z0-9]/g, '')} #پیشنهاد_${type === 'movie' ? 'فیلم' : 'سریال'} #شاهکار_سینما #Top250
-🆔 @Mwriflix • مرجع فیلم و سریال بدون سانسور
+قوانین سخت:
+❌ فقط ۲ تا ۳ جملهٔ روان، جذاب و هیجان‌انگیز فارسی بنویسید (مجموعاً حداکثر ۳۰۰ کاراکتر)، بدون مقدمه و بدون نتیجه‌گیری.
+❌ هیچ تگ HTML، هیچ علامت Markdown، هیچ ایموجی، هیچ هشتگ و هیچ @mention ننویسید.
+❌ هیچ عنوان یا برچسبی مثل «خلاصه داستان:» یا «برشی از آشوب» ننویسید؛ فقط خودِ متن پاراگراف.
+❌ داستان را لو ندهید و هیچ آمار ساختگی (Rotten، Meta، فروش، مدت، رده سنی) اضافه نکنید.
+❌ نام فیلم یا عنوان فارسی را در متن تکرار نکنید.`;
 
-قوانین حیاتی:
-- طول متن حتماً زیر ۹۸۰ کاراکتر باشد تا در کپشن عکس تلگرام جا شود.
-- از به کاربردن عبارت «برشی از آشوب» خودداری کن و حتماً عنوان خلاصه داستان «📝 خلاصه داستان:» باشد.
-${!hasDubbing ? '- به هیچ عنوان کلمه «دوبله» در متن پست نیاید و فقط «زیرنویس فارسی چسبیده SoftSub» باشد.' : ''}
-- فقط و فقط کد نهایی HTML را بدون کلمات اضافه بازگردان.`;
+    // Photo resolution and the plot paragraph are independent, so they run in parallel: a
+    // slow image probe must never delay the caption (or the other way round).
+    const [photoOutcome, plotOutcome] = await Promise.allSettled([
+        resolveMoviePhoto(env, selectedItem, type, { deadline: Date.now() + 15000 }),
+        callGemini(plotPrompt, env, 400)
+    ]);
 
-    let caption;
-    try {
-        caption = await callGemini(curationPrompt, env, 1000);
-    } catch(e) {
-        caption = `🎬 <b>${selectedItem.title} (${selectedItem.year}) | ${persianName || selectedItem.title}</b>\n\n<blockquote>⭐️ <b>IMDb:</b> ${selectedItem.imdb} / 10\n🎭 <b>ژانر:</b> ${(selectedItem.genres || []).map(g => g.title).join(' • ')}\n🎬 <b>کارگردان:</b> ${director}\n👥 <b>ستارگان:</b> ${stars}\n🔊 <b>صدا:</b> ${audioStatus}</blockquote>\n\n<blockquote expandable>📝 <b>خلاصه داستان:</b>\n${desc.slice(0, 200)}...</blockquote>\n\n▫️ #پیشنهاد_${type === 'movie' ? 'فیلم' : 'سریال'} #Mwriflix\n🆔 @Mwriflix`;
-    }
+    let plot = '';
+    if (plotOutcome.status === 'fulfilled') plot = sanitizeProse(plotOutcome.value);
+    if (!plot) plot = plotSource;
+    plot = trimAtWordBoundary(plot, 300);
+
+    const photo = (photoOutcome.status === 'fulfilled' && photoOutcome.value)
+        ? photoOutcome.value
+        : { url: null, source: null, attempts: [] };
+
+    const caption = buildMovieCaption({
+        persianTitle: persianName || selectedItem.title,
+        originalTitle: selectedItem.title,
+        year: selectedItem.year,
+        imdb: selectedItem.imdb,
+        genres: genreText,
+        kind,
+        director,
+        stars,
+        audio: audioStatus,
+        rank: rankInfo,
+        plot
+    });
 
     const webUrl = `https://mwri.app/?m=${selectedItem.id}&title=${encodeURIComponent(selectedItem.title)}&type=${type === 'movie' ? 'movie' : 'tv'}`;
     const replyMarkup = {
@@ -1553,28 +1642,57 @@ ${!hasDubbing ? '- به هیچ عنوان کلمه «دوبله» در متن پ
         ]
     };
 
-    const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            chat_id: TELEGRAM_CHAT_ID,
-            photo: selectedItem.image,
-            caption: caption,
-            parse_mode: 'HTML',
-            reply_markup: replyMarkup
-        })
+    // The exact request body: shared by the real send and the dry run, so what the owner
+    // inspects is byte-for-byte what Telegram would receive.
+    const payload = photo.url
+        ? { chat_id: TELEGRAM_CHAT_ID, photo: photo.url, caption, parse_mode: 'HTML', reply_markup: replyMarkup }
+        : { chat_id: TELEGRAM_CHAT_ID, text: caption, parse_mode: 'HTML', reply_markup: replyMarkup };
+
+    if (dryRun) {
+        // Dry run: return the payload as JSON. Telegram is not called and D1 is not written.
+        return {
+            dryRun: true,
+            method: photo.url ? 'sendPhoto' : 'sendMessage',
+            payload,
+            caption,
+            captionLength: caption.length,
+            photo: { url: photo.url, source: photo.source, attempts: photo.attempts },
+            item: {
+                id: selectedItem.id,
+                title: selectedItem.title,
+                persianName,
+                year: selectedItem.year,
+                imdb: selectedItem.imdb,
+                rank: selectedRank,
+                type
+            }
+        };
+    }
+
+    const sendRes = await sendTelegramPost({
+        botToken,
+        caption,
+        photoUrl: photo.url,
+        replyMarkup,
+        meta: { op: type === 'movie' ? 'movie' : 'series', photo_source: photo.source || 'none' }
     });
 
-    const tgData = await tgRes.json();
-    if (!tgData.ok) {
-        throw new Error(tgData.description || 'خطا در ارسال به تلگرام');
+    if (!sendRes.ok) {
+        // Never throw: a structured failure lets the autopilot roll back the slot and keep
+        // the rest of the cycle (news, maintenance) running.
+        return {
+            skipped: true,
+            failed: true,
+            reason: `ارسال به تلگرام ناموفق بود (${sendRes.code || 'network'}).`,
+            attempts: sendRes.attempts || 0,
+            item: { id: selectedItem.id, title: selectedItem.title, persianName, rank: selectedRank, type }
+        };
     }
 
     // Record in D1 with English, Persian, and normalized titles
     if (env.DB) {
         try {
             const normTitle = normalizeCinemaTitle(selectedItem.title);
-            const normPersian = normalizeCinemaTitle(persianName);
             await env.DB.prepare(`
                 INSERT OR REPLACE INTO telegram_posts (movie_id, title, persian_title, norm_title)
                 VALUES (?, ?, ?, ?)
@@ -1593,7 +1711,9 @@ ${!hasDubbing ? '- به هیچ عنوان کلمه «دوبله» در متن پ
 
     return {
         success: true,
-        messageId: tgData.result?.message_id,
+        messageId: sendRes.messageId,
+        sentAs: sendRes.sentAs,
+        photo: { source: photo.source, url: photo.url },
         item: {
             id: selectedItem.id,
             title: selectedItem.title,
@@ -1604,15 +1724,16 @@ ${!hasDubbing ? '- به هیچ عنوان کلمه «دوبله» در متن پ
     };
 }
 
-export async function sendDailyMovieToTelegram(env, targetMovieId = null) {
-    return await sendCuratedItemToTelegram(env, 'movie', targetMovieId);
+export async function sendDailyMovieToTelegram(env, targetMovieId = null, options = {}) {
+    return await sendCuratedItemToTelegram(env, 'movie', targetMovieId, options);
 }
 
-export async function sendDailySeriesToTelegram(env, targetSeriesId = null) {
-    return await sendCuratedItemToTelegram(env, 'series', targetSeriesId);
+export async function sendDailySeriesToTelegram(env, targetSeriesId = null, options = {}) {
+    return await sendCuratedItemToTelegram(env, 'series', targetSeriesId, options);
 }
 
-export async function handleScheduledAutopilot(env) {
+export async function handleScheduledAutopilot(env, options = {}) {
+    const dryRun = isDryRun(env, options);
     if (env.DB) {
         try {
             await purgeExpiredSessions(env.DB);
@@ -1633,8 +1754,9 @@ export async function handleScheduledAutopilot(env) {
         // 1. Process Hollywood news (checked on 10-minute cron, enforces 20-30 min pacing)
         let newsResult = null;
         try {
-            newsResult = await processHollywoodNews(env);
+            newsResult = await processHollywoodNews(env, false, { dryRun });
         } catch (e) {
+            // A failing news dispatch must never abort the movie slots or the maintenance work.
             console.error('[Autopilot News Error]', e);
         }
 
@@ -1665,24 +1787,36 @@ export async function handleScheduledAutopilot(env) {
                 slotLabel = '۲۲:۰۰ شب';
             }
 
-            if (activeSlotHour !== null && env.DB) {
+            if (activeSlotHour !== null && env.DB && dryRun) {
+                // Dry run: build this slot's exact payload but reserve nothing and send nothing.
                 const slotKey = `${tehranDate}_slot_${activeSlotHour}`;
-                
-                // Atomic Pre-Reservation in D1 to prevent any race conditions:
+                const preview = await sendCuratedItemToTelegram(env, 'movie', null, { dryRun: true });
+                slotResult = { posted: false, dryRun: true, slot: slotKey, slotLabel, preview };
+            } else if (activeSlotHour !== null && env.DB) {
+                const slotKey = `${tehranDate}_slot_${activeSlotHour}`;
+
+                // Atomic Pre-Reservation in D1 to prevent any race conditions.
+                //
+                // `INSERT OR IGNORE` + `meta.changes` IS the guard: only the isolate that
+                // actually inserted the slot row (changes > 0) may post. The previous code
+                // used a plain INSERT (which throws on the UNIQUE index, so that path was
+                // serialised by luck) and then accepted `res.success` as a reservation —
+                // a statement that wrote nothing still reported success, so "someone else
+                // owns this slot" and "I own this slot" were indistinguishable.
                 let reserved = false;
                 try {
                     const res = await env.DB.prepare(`
-                        INSERT INTO telegram_movie_slots (slot_key, slot_hour, type, item_id, title)
+                        INSERT OR IGNORE INTO telegram_movie_slots (slot_key, slot_hour, type, item_id, title)
                         VALUES (?, ?, 'movie', 'RESERVED', 'در حال پردازش و ارسال...')
                     `).bind(slotKey, activeSlotHour).run();
-                    reserved = (res.meta?.changes > 0 || res.success);
+                    reserved = (res.meta?.changes ?? 0) > 0;
                 } catch (e) {
                     reserved = false;
                 }
 
                 if (reserved) {
                     try {
-                        const sendRes = await sendCuratedItemToTelegram(env, 'movie');
+                        const sendRes = await sendCuratedItemToTelegram(env, 'movie', null, { dryRun });
                         if (sendRes && sendRes.success && sendRes.item) {
                             await env.DB.prepare(`
                                 UPDATE telegram_movie_slots
@@ -1707,7 +1841,16 @@ export async function handleScheduledAutopilot(env) {
                     }
                 } else {
                     const existing = await env.DB.prepare('SELECT title, item_id FROM telegram_movie_slots WHERE slot_key = ?').bind(slotKey).first();
-                    slotResult = { posted: false, alreadyPosted: true, slot: slotKey, item: existing?.title || 'قبلاً ارسال شده' };
+                    if (existing && existing.item_id === 'RESERVED') {
+                        // A previous isolate reserved this slot and died before finishing. It is
+                        // deliberately NOT reclaimed: the only safe assumption is that its
+                        // sendPhoto may already have landed, and a double post is worse than a
+                        // missed slot. Logged so the owner can see it in `wrangler tail`.
+                        console.warn(`[telegram] op=slot slot=${slotKey} state=stale_reserved action=none`);
+                        slotResult = { posted: false, alreadyPosted: true, slot: slotKey, item: 'در حال ارسال توسط نمونه دیگر' };
+                    } else {
+                        slotResult = { posted: false, alreadyPosted: true, slot: slotKey, item: (existing && existing.title) || 'قبلاً ارسال شده' };
+                    }
                 }
             }
         } catch (e) {

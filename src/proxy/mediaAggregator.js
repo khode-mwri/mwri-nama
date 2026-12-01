@@ -133,8 +133,13 @@ export function scoreTmdbCandidate(cand, query, targetYear, targetType) {
     const origTitleNorm = (cand.original_title || cand.original_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
     let score = 0;
-    if (!cand.backdrop_path) return -1000;
-    score += 50;
+    // A title with only a poster is still useful: the Telegram poster chain falls
+    // back to the w780 poster, and the movie page can use it as a still. Rejecting
+    // it outright (as before) made those titles fall all the way back to the
+    // provider's 20 KB thumbnail.
+    if (!cand.backdrop_path && !cand.poster_path) return -1000;
+    if (cand.backdrop_path) score += 50;
+    else score += 10;
 
     if (titleNorm === qNorm || origTitleNorm === qNorm) {
         score += 200;
@@ -223,7 +228,7 @@ export async function fetchTmdbBackdrop(env, rawTitle, year, type) {
     const scored = allResults.map(cand => ({
         cand,
         score: scoreTmdbCandidate(cand, q, targetYear, type)
-    })).filter(item => item.cand.backdrop_path);
+    })).filter(item => item.cand.backdrop_path || item.cand.poster_path);
 
     if (scored.length === 0) return { backdrop: null };
 
@@ -231,8 +236,8 @@ export async function fetchTmdbBackdrop(env, rawTitle, year, type) {
     const target = scored[0].cand;
 
     return {
-        backdrop: `https://image.tmdb.org/t/p/w1280${target.backdrop_path}`,
-        backdrop_original: `https://image.tmdb.org/t/p/original${target.backdrop_path}`,
+        backdrop: target.backdrop_path ? `https://image.tmdb.org/t/p/w1280${target.backdrop_path}` : null,
+        backdrop_original: target.backdrop_path ? `https://image.tmdb.org/t/p/original${target.backdrop_path}` : null,
         poster: target.poster_path ? `https://image.tmdb.org/t/p/w780${target.poster_path}` : null,
         tmdb_id: target.id,
         title: target.title || target.name || q

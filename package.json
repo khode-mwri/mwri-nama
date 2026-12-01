@@ -5,7 +5,7 @@
   "description": "Build/verification tooling for the MwriFlix site and app. Never published: .assetsignore denies package.json, node_modules/ and tools/.",
   "scripts": {
     "build:frontend": "node tools/build-frontend.mjs",
-    "check": "node tools/check-sources.mjs && node tools/check-assets-scope.mjs && node tools/scan-secrets.mjs && node tools/test-guard.mjs && node tools/test-quality.mjs"
+    "check": "node tools/check-sources.mjs && node tools/check-assets-scope.mjs && node tools/scan-secrets.mjs && node tools/test-guard.mjs && node tools/test-quality.mjs && node tools/test-telegram.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"
