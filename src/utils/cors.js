@@ -48,6 +48,24 @@ export function isSensitivePath(pathname) {
 const TEXT_MEDIA_TYPE_RE = /^(?:text\/[a-z0-9.+-]+|application\/(?:json|ld\+json|javascript|xml|xhtml\+xml|rss\+xml|atom\+xml)|image\/svg\+xml)$/i;
 
 /**
+ * The one place where the UTF-8 label of a text response is spelled out.
+ *
+ * Every handler that builds a body by hand must take its `Content-Type` from
+ * here instead of typing the string again, so `text/html`, `text/plain`,
+ * `application/json` and `text/vtt` can never be sent without `charset=utf-8`
+ * (an unlabelled `text/html` makes curl/PowerShell/scrapers decode the Persian
+ * page as Latin-1 — the site-wide mojibake incident). Responses that are copied
+ * from somewhere else (static assets, upstream APIs) are covered by
+ * `ensureUtf8Charset()` below, which `applySecurityHeaders()` always applies.
+ */
+export const UTF8_CONTENT_TYPES = Object.freeze({
+    html: 'text/html; charset=utf-8',
+    text: 'text/plain; charset=utf-8',
+    json: 'application/json; charset=utf-8',
+    vtt: 'text/vtt; charset=utf-8'
+});
+
+/**
  * Add `charset=utf-8` to a text-like `Content-Type` that lacks it. Idempotent:
  * a value that already declares a charset (any case/spacing) is left untouched,
  * and binary types (video/*, image/png, …) are never modified.
@@ -199,7 +217,7 @@ export function jsonResponse(data, status = 200, request = null, extraHeaders = 
         status = 200;
     }
     const corsHeaders = createCorsHeaders(request);
-    corsHeaders.set('Content-Type', 'application/json; charset=utf-8');
+    corsHeaders.set('Content-Type', UTF8_CONTENT_TYPES.json);
 
     // Merge extra headers (e.g. Set-Cookie, Cache-Control)
     if (extraHeaders instanceof Headers) {
