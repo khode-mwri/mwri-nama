@@ -26,11 +26,6 @@
 | مرورگر | ❌ از طریق Cloudflare | پیام صادقانه + دانلود / نصب اپ |
 | اپ اندروید | ✅ مستقیم از IP کاربر | پخش کامل با پلیر نیتیو |
 
-```bash
-# اجرای محلی کل سایت + ورکر
-npm install && npx wrangler dev
-```
-
 ## ⭐ قابلیت‌های وب
 
 | بخش | چیست |
@@ -106,8 +101,7 @@ Worker و لایهٔ asset از **همین یک ریپو** منتشر می‌ش�
 ```bash
 npm install                 # ابزارها (esbuild)
 npm run build:frontend      # js/*.js  →  js/*.min.js
-npx wrangler dev            # اجرای محلی
-npx wrangler deploy         # انتشار
+npx wrangler deploy         # انتشار روی Cloudflare
 ```
 
 اسکیمای دیتابیس:
