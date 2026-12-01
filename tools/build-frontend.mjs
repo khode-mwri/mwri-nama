@@ -23,6 +23,11 @@ const jsDir = path.join(repoRoot, 'js');
 /** Readable source -> minified output. */
 const TARGETS = ['api', 'app', 'auth', 'comments', 'player', 'trailer'];
 
+// CSS is built too: index.html loads style.min.css, so editing style.css alone
+// would never reach users. (This bit us with the hero overlay.)
+const CSS_SOURCE = path.join(repoRoot, 'style.css');
+const CSS_OUTPUT = path.join(repoRoot, 'style.min.css');
+
 const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
 
 let totalIn = 0;
@@ -63,7 +68,25 @@ for (const name of TARGETS) {
   }
 }
 
+// --- CSS: style.css -> style.min.css -----------------------------------------
+const cssIn = statSync(CSS_SOURCE).size;
+const cssResult = await build({
+  entryPoints: [CSS_SOURCE],
+  outfile: CSS_OUTPUT,
+  minify: true,
+  charset: 'utf8',
+  legalComments: 'none',
+  write: true
+});
+const cssOut = statSync(CSS_OUTPUT).size;
+const cssRatio = cssOut / cssIn;
+console.log(`${'style.css'.padEnd(10)} ${kb(cssIn).padStart(9)}  ->  ${kb(cssOut).padStart(9)}${cssResult.errors.length ? '  ERRORS' : ''}`);
+if (cssRatio < 0.4 || cssRatio > 0.98) {
+  console.error(`\n✗ style.min.css has an implausible size ratio (${cssRatio.toFixed(2)}) — inspect before deploying.`);
+  process.exit(1);
+}
+
 const stray = readdirSync(jsDir).filter((f) => f.endsWith('.min.js') && !TARGETS.includes(f.replace('.min.js', '')));
 if (stray.length) console.log(`\nnote: untouched minified bundles: ${stray.join(', ')}`);
 
-console.log(`\n✓ frontend bundles built: ${kb(totalIn)} -> ${kb(totalOut)}`);
+console.log(`\n✓ frontend bundles built: ${kb(totalIn)} -> ${kb(totalOut)}  (+ css ${kb(cssIn)} -> ${kb(cssOut)})`);

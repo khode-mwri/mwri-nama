@@ -100,10 +100,25 @@ class CinemaApp {
     /**
      * Proxies image URLs through Cloudflare Edge Image Proxy for 100% reliable global delivery on foreign IPs & VPNs
      */
+    /**
+     * Routes external images through the edge proxy.
+     *
+     * Why: TMDB (`image.tmdb.org`) is filtered inside Iran, so a raw TMDB URL
+     * leaves the hero slider with a black background while every poster still
+     * loads. Anything the /api/img allow-list accepts must be proxied, not just
+     * the content provider's host.
+     */
     getProxiedImageUrl(url) {
         if (!url || typeof url !== 'string') return 'https://placehold.co/300x450/111420/ffffff?text=No+Poster';
-        if (url.includes('server-hi-speed-iran.info') && !window.location.protocol.startsWith('file')) {
-            return `/api/img?url=${encodeURIComponent(url)}`;
+        if (window.location.protocol.startsWith('file')) return url;
+        const PROXIED_IMAGE_HOSTS = /(^|\.)(server-hi-speed-iran\.info|image\.tmdb\.org|tmdb\.org|themoviedb\.org|placehold\.co)$/i;
+        try {
+            const host = new URL(url, window.location.href).hostname;
+            if (PROXIED_IMAGE_HOSTS.test(host)) {
+                return `/api/img?url=${encodeURIComponent(url)}`;
+            }
+        } catch (e) {
+            return url;
         }
         return url;
     }
@@ -1630,6 +1645,29 @@ class CinemaApp {
                 banner.style.backgroundImage = `url('${heroImg}')`;
             }
             banner.style.opacity = '1';
+            banner.classList.remove('has-tmdb-backdrop');
+
+            // Upgrade the hero to a wide, high-resolution TMDB backdrop.
+            //
+            // The provider only publishes thumbnails (`…/cache/poster_thumb/…`,
+            // ~20 KB), so stretching one across a 1600px hero looked like a dim
+            // smear with a heavy overlay. The TMDB backdrop is ~180 KB at 1280px;
+            // it goes through /api/img because image.tmdb.org is filtered in Iran.
+            const heroKey = String(movie.id);
+            if (window.cinemaApi && typeof window.cinemaApi.getTmdbBackdrop === 'function') {
+                window.cinemaApi
+                    .getTmdbBackdrop(movie.title, movie.year, movie.type)
+                    .then((tmdbData) => {
+                        if (!tmdbData || !tmdbData.backdrop) return;
+                        // Only apply if the slider is still on the same movie.
+                        if (!this.heroMovie || String(this.heroMovie.id) !== heroKey) return;
+                        const url = this.getProxiedImageUrl(tmdbData.backdrop);
+                        banner.style.backgroundImage = `url('${url}')`;
+                        if (heroImgEl) heroImgEl.src = url;
+                        banner.classList.add('has-tmdb-backdrop');
+                    })
+                    .catch(() => {});
+            }
         }
 
         const titles = this.getItemTitles(movie);
@@ -2472,10 +2510,12 @@ class CinemaApp {
             const bgUrl = this.getProxiedImageUrl(item.cover || item.image);
             heroBg.style.backgroundImage = `url('${bgUrl}')`;
 
-            // Asynchronously fetch rich horizontal backdrop from TMDB
+            // Asynchronously fetch rich horizontal backdrop from TMDB.
+            // The URL must go through /api/img: image.tmdb.org is blocked inside Iran,
+            // and loading it raw left the slider black while the posters still worked.
             window.cinemaApi.getTmdbBackdrop(item.title, item.year, item.type).then(tmdbData => {
                 if (tmdbData && tmdbData.backdrop && this.selectedMovie && String(this.selectedMovie.id) === String(item.id)) {
-                    heroBg.style.backgroundImage = `url('${tmdbData.backdrop}')`;
+                    heroBg.style.backgroundImage = `url('${this.getProxiedImageUrl(tmdbData.backdrop)}')`;
                     heroBg.classList.add('has-tmdb-backdrop');
                 }
             }).catch(() => {});

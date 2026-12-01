@@ -700,6 +700,18 @@ body.modal-open {
     pointer-events: none;
 }
 
+/* When a real 1280px TMDB backdrop is in place, the artwork deserves to be seen:
+   keep the text side readable but let the image breathe. Without this the hero
+   looked like a dark smear (the provider only ships ~20 KB thumbnails). */
+.hero-banner.has-tmdb-backdrop .hero-overlay {
+    background: linear-gradient(0deg, var(--bg-main) 2%, rgba(10, 12, 19, 0.72) 45%, rgba(10, 12, 19, 0) 100%),
+                linear-gradient(90deg, rgba(10, 12, 19, 0.9) 15%, rgba(10, 12, 19, 0.25) 60%, transparent 100%);
+}
+
+.hero-banner.has-tmdb-backdrop .hero-bg-poster {
+    object-position: center 35%;
+}
+
 .hero-content {
     position: relative;
     z-index: 3;

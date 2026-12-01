@@ -4,15 +4,27 @@
  * - Daily Curated Movies & Series Recommendation
  * - 4 Automated Daily Slots (12:00, 16:00, 20:00, 22:00 Tehran Time)
  * - Automated Maintenance (Purge expired sessions & stale rate limits)
+ *
+ * Media quality pipeline (why it exists):
+ * `sendPhoto` does NOT upload anything from the Worker: Telegram's own servers fetch
+ * the `photo` URL. So the URL must be (a) public, (b) fast from Telegram's datacenters
+ * and (c) actually a large JPEG/PNG. The old code passed the content provider's cached
+ * thumbnail (`…/uploads/cache/poster_…`), which Telegram downloaded from a slow
+ * Iran-side host and then rendered as a small, soft image. Every photo now goes through
+ * `resolveBestPhoto()`: TMDB backdrop w1280 → TMDB poster w780 → provider image/cover →
+ * og:image → text-only, and each candidate is HEAD/GET probed (content type + size)
+ * before it is used. See `PHOTO_ACCEPTED_TYPES` / `PHOTO_MAX_BYTES` for the exact rules.
  */
 
 import { ensureD1, acquireLock, releaseLock } from '../db/index.js';
 import { purgeExpiredSessions } from '../auth/session.js';
 import { purgeStaleRateLimits } from '../auth/rateLimiter.js';
+import { fetchTmdbBackdrop } from '../proxy/mediaAggregator.js';
 
 // Public channel handle (not a secret).
 export const TELEGRAM_CHAT_ID = '@Mwriflix';
 export const GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+export const TELEGRAM_API_BASE = 'https://api.telegram.org';
 
 // All credentials and the upstream content host are Worker secrets read from `env` only
 // (`wrangler secret put NAME`): TELEGRAM_BOT_TOKEN, GEMINI_API_KEY, UPSTREAM_API_KEY,
@@ -59,16 +71,785 @@ export async function callGemini(prompt, env = {}, maxTokens = 1000) {
     throw new Error('All Gemini models failed to generate content');
 }
 
-async function extractOgImage(url) {
+/**
+ * Read `og:image` (or `twitter:image`) from an article page.
+ *
+ * Hardened for the photo pipeline:
+ *  - time-boxed (a slow news site must never stall a dispatch),
+ *  - HTML-entity decoded and made absolute (`//cdn…`, `/img…`) — a relative
+ *    `content=` value used to be handed to Telegram verbatim and rejected,
+ *  - `data:` / `about:blank` / obvious lazy-load placeholders are dropped instead
+ *    of being returned as if they were a real image.
+ */
+async function extractOgImage(pageUrl, timeoutMs = 6000) {
+    if (!pageUrl) return null;
+    let html = '';
     try {
-        const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' } });
-        const html = await res.text();
-        const match = html.match(/<meta\s+property=["']og:image["']\s+content=["'](.*?)["']/i) ||
-                      html.match(/<meta\s+content=["'](.*?)["']\s+property=["']og:image["']/i);
-        return match ? match[1] : null;
-    } catch(e) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort('og:image timeout'), timeoutMs);
+        try {
+            const res = await fetch(pageUrl, {
+                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36' },
+                signal: controller.signal,
+                redirect: 'follow'
+            });
+            if (!res || !res.ok) return null;
+            const type = (res.headers.get('content-type') || '').toLowerCase();
+            if (type && !type.includes('html')) return null;
+            html = await res.text();
+        } finally {
+            clearTimeout(timer);
+        }
+    } catch (e) {
         return null;
     }
+
+    const patterns = [
+        /<meta[^>]+property=["']og:image:secure_url["'][^>]*content=["']([^"']+)["']/i,
+        /<meta[^>]+content=["']([^"']+)["'][^>]*property=["']og:image:secure_url["']/i,
+        /<meta[^>]+property=["']og:image["'][^>]*content=["']([^"']+)["']/i,
+        /<meta[^>]+content=["']([^"']+)["'][^>]*property=["']og:image["']/i,
+        /<meta[^>]+name=["']twitter:image["'][^>]*content=["']([^"']+)["']/i,
+        /<meta[^>]+content=["']([^"']+)["'][^>]*name=["']twitter:image["']/i
+    ];
+
+    for (const pattern of patterns) {
+        const match = html.match(pattern);
+        if (!match || !match[1]) continue;
+        const decoded = decodeHtmlEntities(match[1].trim());
+        if (!decoded || /^data:/i.test(decoded) || isPlaceholderImageUrl(decoded)) continue;
+        try {
+            const absolute = new URL(decoded, pageUrl).toString();
+            if (/^https?:/i.test(absolute)) return absolute;
+        } catch (e) {}
+    }
+    return null;
+}
+
+/* ========================================================================== */
+/* Caption text: escaping, word-boundary trimming, 1024-char safe clamping     */
+/* ========================================================================== */
+
+// Telegram's caption limit for sendPhoto/sendVideo is 1024 characters; sendMessage is 4096.
+export const CAPTION_LIMIT = 1024;
+export const MESSAGE_LIMIT = 4096;
+
+/**
+ * Escape a value interpolated into a `parse_mode: 'HTML'` caption.
+ * Telegram only requires `&`, `<` and `>`; quotes are left alone so the caption
+ * budget is not spent on `&quot;` (Telegram would render it as `"` anyway).
+ */
+export function escapeHtml(value) {
+    if (value === null || value === undefined) return '';
+    return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** Decode the handful of entities that appear inside `content=` attributes. */
+function decodeHtmlEntities(value) {
+    return String(value ?? '')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#0?39;|&apos;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>');
+}
+
+/** Collapse whitespace runs into one space and trim (ZWNJ is preserved). */
+export function normalizeSpace(value) {
+    return String(value ?? '').replace(/[\s]+/g, ' ').trim();
+}
+
+/** Remove every HTML tag — used on model output before it is re-escaped. */
+export function stripHtml(value) {
+    return normalizeSpace(String(value ?? '').replace(/<[^>]*>/g, ' '));
+}
+
+/**
+ * Turn model output into caption-safe prose: no tags, no URLs, no hashtags/mentions
+ * (the caption templates add their own), single-spaced.
+ */
+export function sanitizeProse(value) {
+    const text = stripHtml(value)
+        .replace(/https?:\/\/\S+/gi, ' ')
+        .replace(/(^|\s)[@#][\w\u0600-\u06FF_]+/gu, ' ');
+    return normalizeSpace(text);
+}
+
+/**
+ * Trim `value` to at most `max` characters without cutting a word in half.
+ * The ellipsis is included in the budget.
+ */
+export function trimAtWordBoundary(value, max) {
+    const text = normalizeSpace(value);
+    if (!text) return '';
+    if (text.length <= max) return text;
+    const budget = Math.max(1, max - 1);
+    const slice = text.slice(0, budget);
+    const lastGap = slice.search(/\s+\S*$/u);
+    let cut = lastGap > 0 ? lastGap : budget;
+    cut = Math.max(1, cut);
+    const trimmed = slice.slice(0, cut).replace(/[\s,،.;:؛!?…\-]+$/u, '');
+    return `${trimmed}…`;
+}
+
+/**
+ * Clamp an HTML caption to `max` characters **without breaking tags**.
+ *
+ * Telegram counts the *raw* caption string (tags included) and rejects a caption
+ * over the limit; it also rejects malformed HTML. Naively slicing at 1000 chars can
+ * therefore cut `<b>` in half or leave a `<blockquote>` open. This walks the string,
+ * tracks the open-tag stack, backs the cut off to a safe point (never inside a tag,
+ * never inside an HTML entity, never inside a surrogate pair, preferably at a word
+ * boundary) and re-closes every tag that is still open at the cut point, so the final
+ * string is both well-formed and `<= max`.
+ */
+export function clampHtml(html, max = CAPTION_LIMIT) {
+    const src = String(html ?? '');
+    if (max <= 1) return '';
+    if (src.length <= max) return src;
+
+    const tagTokens = [];
+    const parts = [];
+    let last = 0;
+    const tagRe = /<\/?([a-zA-Z][a-zA-Z0-9-]*)[^>]*>/g;
+    for (const match of src.matchAll(tagRe)) {
+        if (match.index > last) {
+            parts.push({ tag: null, start: last, end: match.index });
+            tagTokens.push(parts[parts.length - 1]);
+        }
+        const token = {
+            tag: match[1].toLowerCase(),
+            start: match.index,
+            end: match.index + match[0].length,
+            closing: match[0].startsWith('</')
+        };
+        parts.push(token);
+        tagTokens.push(token);
+        last = match.index + match[0].length;
+    }
+    if (last < src.length) {
+        const token = { tag: null, start: last, end: src.length };
+        parts.push(token);
+        tagTokens.push(token);
+    }
+
+    const openStackAt = (cut) => {
+        const stack = [];
+        for (const token of tagTokens) {
+            if (token.tag === null) continue;
+            if (token.start >= cut) break;
+            if (token.closing) {
+                const index = stack.lastIndexOf(token.tag);
+                if (index >= 0) stack.length = index;
+            } else if (!token.tag.endsWith('/')) {
+                stack.push(token.tag);
+            }
+        }
+        return stack;
+    };
+    const closersLength = (stack) => stack.reduce((total, name) => total + name.length + 3, 0);
+
+    let cut = src.length;
+    for (let guard = 0; guard < 32; guard += 1) {
+        const stack = openStackAt(cut);
+        const overflow = cut + closersLength(stack) + 1 - max;
+        if (overflow <= 0) break;
+
+        let next = cut - overflow;
+        const insideTag = tagTokens.find((token) => token.tag !== null && token.start < next && next < token.end);
+        if (insideTag) next = insideTag.start;
+
+        const head = src.slice(0, next);
+        const lastGap = head.search(/\s+\S*$/u);
+        if (lastGap > 0 && next - lastGap < 40) next = lastGap;
+
+        const amp = head.lastIndexOf('&');
+        if (amp >= 0 && head.indexOf(';', amp) === -1 && next > amp) next = amp;
+
+        // Never split a surrogate pair (emoji) in half.
+        if (next > 0 && next < src.length) {
+            const code = src.charCodeAt(next - 1);
+            if (code >= 0xd800 && code <= 0xdbff) next -= 1;
+        }
+
+        next = Math.max(0, Math.min(next, cut - 1));
+        cut = next;
+        if (cut <= 0) return '';
+    }
+
+    const stack = openStackAt(cut);
+    let out = src.slice(0, cut).replace(/[\s,،.;:؛]+$/u, '');
+    out += '…';
+    for (let index = stack.length - 1; index >= 0; index -= 1) out += `</${stack[index]}>`;
+    return out;
+}
+
+/** `Some Title!` → `Some_Title` for a Telegram hashtag. */
+function hashtagToken(value) {
+    return normalizeSpace(value)
+        .replace(/[^\p{L}\p{N}_\s-]/gu, '')
+        .replace(/[\s-]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+}
+
+/**
+ * Build the movie/series caption.
+ *
+ * Every interpolated value is escaped here — the template itself is the only source
+ * of HTML. Layout: title (Persian + original), year, IMDb + genre, rank line, an
+ * expandable 2–3 line plot blockquote, crew/audio line, hashtags, channel id.
+ */
+export function buildMovieCaption(fields = {}) {
+    const persianTitle = normalizeSpace(fields.persianTitle);
+    const originalTitle = normalizeSpace(fields.originalTitle);
+    const title = persianTitle || originalTitle || 'پیشنهاد ویژه';
+    const year = normalizeSpace(fields.year);
+    const imdb = normalizeSpace(fields.imdb);
+    const genres = normalizeSpace(fields.genres);
+    const kind = normalizeSpace(fields.kind) || 'فیلم سینمایی';
+    const director = normalizeSpace(fields.director);
+    const stars = normalizeSpace(fields.stars);
+    const audio = normalizeSpace(fields.audio);
+    const rank = normalizeSpace(fields.rank);
+    const plot = trimAtWordBoundary(sanitizeProse(fields.plot), 300);
+
+    const lines = [];
+    lines.push(`🎬 <b>${escapeHtml(title)}</b>${year ? ` (${escapeHtml(year)})` : ''}`);
+    if (originalTitle && originalTitle !== title) lines.push(`🔤 ${escapeHtml(originalTitle)}`);
+
+    const meta = [];
+    if (imdb) meta.push(`⭐️ <b>IMDb ${escapeHtml(imdb)}</b>/10`);
+    if (genres) meta.push(`🎭 ${escapeHtml(genres)}`);
+    meta.push(`🎞️ ${escapeHtml(kind)}`);
+    lines.push(meta.join(' • '));
+
+    if (rank) lines.push(`🏆 ${escapeHtml(rank)}`);
+    if (plot) lines.push(`<blockquote expandable>📝 <b>خلاصه داستان:</b>\n${escapeHtml(plot)}</blockquote>`);
+
+    const crew = [];
+    if (director) crew.push(`🎬 کارگردان: ${escapeHtml(director)}`);
+    if (stars && stars.length <= 70) crew.push(`👥 ${escapeHtml(stars)}`);
+    if (audio) crew.push(`🔊 ${escapeHtml(audio)}`);
+    if (crew.length) lines.push(crew.join(' • '));
+
+    const tags = [];
+    const persianTag = hashtagToken(title);
+    if (persianTag) tags.push(`#${persianTag}`);
+    const englishTag = originalTitle.replace(/[^A-Za-z0-9]/g, '');
+    if (englishTag && englishTag.toLowerCase() !== persianTag.toLowerCase()) tags.push(`#${englishTag}`);
+    tags.push(kind.includes('سریال') ? '#پیشنهاد_سریال' : '#پیشنهاد_فیلم');
+    if (rank) tags.push('#شاهکار_سینما');
+    tags.push('#Mwriflix');
+    lines.push(`▫️ ${tags.join(' ')}`);
+    lines.push('🆔 @Mwriflix • مرجع فیلم و سریال بدون سانسور');
+
+    return clampHtml(lines.join('\n'), CAPTION_LIMIT);
+}
+
+/**
+ * Build the news caption: headline + 2–3 line summary + source + hashtag.
+ * Same escaping rules as the movie template.
+ */
+export function buildNewsCaption(fields = {}) {
+    const headline = trimAtWordBoundary(sanitizeProse(fields.headline), 110);
+    const summary = trimAtWordBoundary(sanitizeProse(fields.summary), 380);
+    const source = normalizeSpace(fields.source);
+
+    const lines = [];
+    lines.push(`🔥 <b>${escapeHtml(headline || 'خبر تازه سینما')}</b>`);
+    if (summary) lines.push('', escapeHtml(summary));
+    if (source) lines.push(`📡 منبع: ${escapeHtml(source)}`);
+    lines.push('▫️ #اخبار_سینما #هالیوود #Mwriflix');
+    lines.push('🆔 @Mwriflix • مرجع فیلم و سریال بدون سانسور');
+
+    return clampHtml(lines.join('\n'), CAPTION_LIMIT);
+}
+
+/* ========================================================================== */
+/* Photo pipeline: quality gate, probe cache, resolution chain                 */
+/* ========================================================================== */
+
+// Telegram accepts JPEG/PNG for sendPhoto. WebP is rejected, GIF is silently
+// converted to MP4 (losing quality), so both are refused here.
+export const PHOTO_ACCEPTED_TYPES = new Set(['image/jpeg', 'image/png', 'image/jpg']);
+export const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+export const PHOTO_PROBE_TIMEOUT_MS = 4000;
+const PHOTO_PROBE_TTL_MS = 6 * 60 * 60 * 1000;
+const PHOTO_MEMO_MAX_ENTRIES = 200;
+const PHOTO_PROBE_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+/**
+ * Probe results are cached in-process (per isolate) and, where available, in
+ * `caches.default`. There is deliberately no KV binding and no new D1 table for this:
+ * `wrangler.json` binds only `DB` (D1) and `ASSETS`, and adding a table would need a
+ * migration. A 6-hour TTL is enough — image URLs for a given title never change.
+ */
+const PHOTO_PROBE_MEMO = new Map();
+
+export function resetPhotoProbeCache() {
+    PHOTO_PROBE_MEMO.clear();
+}
+
+function photoCacheKey(url) {
+    // Synthetic key: never fetched from the network, only used as the Cache API key.
+    return `https://mwri.app/__tg-photo-probe?u=${encodeURIComponent(url)}`;
+}
+
+async function readProbeCache(url) {
+    const memo = PHOTO_PROBE_MEMO.get(url);
+    if (memo && Date.now() - memo.at < PHOTO_PROBE_TTL_MS) return memo.result;
+    try {
+        if (typeof caches === 'undefined' || !caches || !caches.default) return null;
+        const hit = await caches.default.match(new Request(photoCacheKey(url)));
+        if (!hit) return null;
+        const data = await hit.json();
+        if (!data || typeof data !== 'object' || typeof data.ok !== 'boolean') return null;
+        PHOTO_PROBE_MEMO.set(url, { at: Date.now(), result: data });
+        return data;
+    } catch (e) {
+        return null;
+    }
+}
+
+async function writeProbeCache(url, result) {
+    if (PHOTO_PROBE_MEMO.size >= PHOTO_MEMO_MAX_ENTRIES) {
+        const oldest = PHOTO_PROBE_MEMO.keys().next();
+        if (!oldest.done) PHOTO_PROBE_MEMO.delete(oldest.value);
+    }
+    PHOTO_PROBE_MEMO.set(url, { at: Date.now(), result });
+    try {
+        if (typeof caches === 'undefined' || !caches || !caches.default) return;
+        await caches.default.put(
+            new Request(photoCacheKey(url)),
+            new Response(JSON.stringify(result), {
+                headers: { 'content-type': 'application/json', 'cache-control': 'max-age=21600' }
+            })
+        );
+    } catch (e) {
+        // Cache API is best-effort only.
+    }
+}
+
+/** `…/poster_thumb/x.webp` — Telegram refuses WebP for sendPhoto. */
+function hasWebpExtension(url) {
+    try {
+        return new URL(url).pathname.toLowerCase().endsWith('.webp');
+    } catch (e) {
+        return /\.webp(?:$|[?#])/i.test(String(url));
+    }
+}
+
+/**
+ * Lazy-load placeholders, 1×1 pixels and spacers are common in `og:image` tags.
+ * They are not real artwork, so they are rejected before Telegram sees them.
+ */
+export function isPlaceholderImageUrl(url) {
+    const text = String(url ?? '');
+    if (/^data:/i.test(text)) return true;
+    return /(?:^|[/._-])(?:placeholder|placehold|spacer|blank|transparent|pixel|1x1|lazy|loading|no[-_]?image|default[-_]?thumb)(?:[/._-]|$)/i.test(text);
+}
+
+async function fetchTimed(url, init, timeoutMs) {
+    const controller = new AbortController();
+    let timer = null;
+    const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => {
+            try { controller.abort('timeout'); } catch (e) {}
+            resolve(null);
+        }, timeoutMs);
+    });
+    try {
+        const work = fetch(url, { ...init, signal: controller.signal, redirect: 'follow' }).catch(() => null);
+        return await Promise.race([work, timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function probeCandidateOnce(url) {
+    const reject = (reason) => ({ ok: false, reason });
+
+    if (!/^https?:\/\//i.test(String(url ?? ''))) return reject('not-http');
+    if (hasWebpExtension(url)) return reject('webp-extension');
+    if (isPlaceholderImageUrl(url)) return reject('placeholder');
+
+    let response = await fetchTimed(url, {
+        method: 'HEAD',
+        headers: { 'User-Agent': PHOTO_PROBE_UA, Accept: 'image/jpeg,image/png,*/*;q=0.5' }
+    }, PHOTO_PROBE_TIMEOUT_MS);
+    let ranged = false;
+
+    // Some CDNs do not implement HEAD (400/403/405/501) or answer it with no content
+    // type; only then is a 2 KB ranged GET worth the round-trip. A real 404/410 on the
+    // HEAD is a genuine miss and is rejected without a second request.
+    const headStatus = response ? response.status : 0;
+    const headHasType = !!(response && response.headers.get('content-type'));
+    const getFallbackStatuses = new Set([0, 400, 403, 405, 501]);
+    const shouldRetryWithGet = getFallbackStatuses.has(headStatus) || (response && response.ok && !headHasType);
+    if (shouldRetryWithGet) {
+        response = await fetchTimed(url, {
+            method: 'GET',
+            headers: { 'User-Agent': PHOTO_PROBE_UA, Accept: 'image/jpeg,image/png,*/*;q=0.5', Range: 'bytes=0-2047' }
+        }, PHOTO_PROBE_TIMEOUT_MS);
+        ranged = true;
+    }
+
+    if (!response) return reject('probe-unreachable');
+    if (!response.ok) return reject(`http-${response.status}`);
+
+    const contentType = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!contentType) return reject('no-content-type');
+    if (!PHOTO_ACCEPTED_TYPES.has(contentType)) return reject(`content-type:${contentType}`);
+
+    // A 206 partial response does not report the real length, so the size gate only
+    // applies when the response covers the whole object.
+    const rawLength = response.headers.get('content-length');
+    let bytes = null;
+    if (rawLength !== null && rawLength !== undefined && rawLength !== '') {
+        const parsed = Number(rawLength);
+        if (!Number.isFinite(parsed) || parsed < 0) return reject(`length-invalid:${rawLength}`);
+        if (parsed === 0) return reject('length-zero');
+        if (parsed > PHOTO_MAX_BYTES) return reject(`too-large:${parsed}`);
+        bytes = parsed;
+    }
+    if (ranged && response.status !== 206 && bytes !== null && bytes > PHOTO_MAX_BYTES) {
+        return reject(`too-large:${bytes}`);
+    }
+    if (ranged && response.status === 206) bytes = null;
+
+    try {
+        if (response.body && typeof response.body.cancel === 'function') await response.body.cancel();
+    } catch (e) {}
+
+    return { ok: true, contentType, bytes, status: response.status, ranged };
+}
+
+/** Probe one URL against the quality gate, with in-isolate + edge caching. */
+export async function probePhotoUrl(url) {
+    const cached = await readProbeCache(url);
+    if (cached) return cached;
+    let result;
+    try {
+        result = await probeCandidateOnce(url);
+    } catch (e) {
+        result = { ok: false, reason: `probe-error:${(e && e.name) || 'error'}` };
+    }
+    await writeProbeCache(url, result);
+    return result;
+}
+
+/**
+ * Walk a candidate list best-first and return the first URL that passes the gate.
+ * Never throws: on total failure it returns `{ url: null, attempts }` and the caller
+ * posts text-only.
+ */
+export async function resolveBestPhoto(candidates = [], options = {}) {
+    const deadline = options.deadline || (Date.now() + 20000);
+    const attempts = [];
+
+    for (const candidate of candidates) {
+        if (!candidate || !candidate.url) continue;
+        const source = candidate.source || 'unknown';
+        if (Date.now() > deadline) {
+            attempts.push({ source, url: candidate.url, ok: false, reason: 'deadline' });
+            continue;
+        }
+        const probe = await probePhotoUrl(candidate.url);
+        attempts.push({
+            source,
+            url: candidate.url,
+            ok: probe.ok === true,
+            reason: probe.reason || null,
+            contentType: probe.contentType || null,
+            bytes: probe.bytes ?? null
+        });
+        if (probe.ok) {
+            return { url: candidate.url, source, contentType: probe.contentType || null, bytes: probe.bytes ?? null, attempts };
+        }
+    }
+    return { url: null, source: null, attempts };
+}
+
+/**
+ * Movie/series chain — best first, every step verified:
+ *   1. TMDB backdrop w1280 (16:9, cinematic — the look the channel wants)
+ *   2. TMDB poster w780 (portrait, used when no backdrop exists)
+ *   3. provider `image` / `cover` / `poster` (cached thumbnails: last resort only)
+ *   4. `og:image` of the provider page, when the payload links to one
+ *   5. text-only post (no photo)
+ */
+export async function resolveMoviePhoto(env, item, type = 'movie', options = {}) {
+    const candidates = [];
+    let tmdb = null;
+    try {
+        tmdb = await fetchTmdbBackdrop(env, item && item.title, item && item.year, type === 'movie' ? 'movie' : 'serie');
+    } catch (e) {
+        tmdb = null;
+    }
+    if (tmdb && tmdb.backdrop) candidates.push({ source: 'tmdb_backdrop_w1280', url: tmdb.backdrop });
+    if (tmdb && tmdb.poster) candidates.push({ source: 'tmdb_poster_w780', url: tmdb.poster });
+
+    for (const field of ['image', 'cover', 'poster']) {
+        if (item && typeof item[field] === 'string' && item[field]) {
+            candidates.push({ source: `provider_${field}`, url: item[field] });
+        }
+    }
+
+    const pageUrl = item && (item.link || item.page_url || item.url);
+    if (pageUrl && /^https?:\/\//i.test(pageUrl)) {
+        const og = await extractOgImage(pageUrl);
+        if (og) candidates.push({ source: 'og_image', url: og });
+    }
+
+    return resolveBestPhoto(candidates, options);
+}
+
+/**
+ * News chain: RSS `media:content`/enclosure → article `og:image` → text-only.
+ * Both steps are probed, which kills the 1×1 / lazy placeholder problem.
+ */
+export async function resolveNewsPhoto(item, options = {}) {
+    const candidates = [];
+    if (item && item.imageUrl) candidates.push({ source: 'rss_media', url: item.imageUrl });
+    const og = item && item.link ? await extractOgImage(item.link) : null;
+    if (og && (!item.imageUrl || og !== item.imageUrl)) candidates.push({ source: 'og_image', url: og });
+    return resolveBestPhoto(candidates, options);
+}
+
+/* ========================================================================== */
+/* Telegram API: retry/backoff, HTML→text fallback, one structured log line     */
+/* ========================================================================== */
+
+const TG_MAX_ATTEMPTS = 3;
+const TG_MAX_RETRY_WAIT_MS = 30000;
+
+function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** One-line error text: no bot token, no URLs, no newlines, capped. */
+function summarizeTelegramError(value) {
+    let text = String(value ?? '').replace(/\s+/g, ' ').trim();
+    text = text.replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot<redacted>');
+    text = text.replace(/https?:\/\/\S+/gi, '<url>');
+    return text.length > 140 ? `${text.slice(0, 140)}…` : text;
+}
+
+function hostOf(url) {
+    try {
+        return new URL(url).host;
+    } catch (e) {
+        return 'invalid-url';
+    }
+}
+
+/**
+ * A single structured log line per Telegram attempt. Never the token, never the
+ * caption body — only lengths, hosts, codes and a short error description.
+ */
+function logTelegramAttempt(entry) {
+    const fields = Object.entries(entry)
+        .filter(([, value]) => value !== undefined && value !== null && value !== '')
+        .map(([key, value]) => `${key}=${value}`);
+    console.log(`[telegram] ${fields.join(' ')}`);
+}
+
+/**
+ * POST to the Bot API with 429/`retry_after` handling and one cheap retry on 5xx or
+ * a transport error. Returns `{ ok, data, code, description, attempts, method }` and
+ * never throws.
+ */
+export async function callTelegramApi(botToken, method, payload, meta = {}) {
+    const url = `${TELEGRAM_API_BASE}/bot${botToken}/${method}`;
+    let attempt = 0;
+
+    while (attempt < TG_MAX_ATTEMPTS) {
+        attempt += 1;
+        const startedAt = Date.now();
+        let response = null;
+        let data = null;
+        let transportError = null;
+
+        try {
+            response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            data = await response.json().catch(() => null);
+        } catch (e) {
+            transportError = e;
+        }
+
+        const ok = !!(data && data.ok);
+        const code = (data && (data.error_code || (data.ok === false ? 400 : 0))) || (response && response.status) || 0;
+        const retryAfter = Number((data && data.parameters && data.parameters.retry_after) ?? (data && data.retry_after) ?? 0);
+
+        logTelegramAttempt({
+            ...meta,
+            method,
+            attempt,
+            ok,
+            code: code || '-',
+            ms: Date.now() - startedAt,
+            retry_after: code === 429 && retryAfter ? retryAfter : undefined,
+            desc: ok ? undefined : summarizeTelegramError((data && data.description) || (transportError && transportError.message) || 'transport error')
+        });
+
+        if (ok) return { ok: true, data, method, attempts: attempt };
+
+        if (code === 429 && attempt < TG_MAX_ATTEMPTS) {
+            const waitMs = Math.min(Math.max(retryAfter, 1) * 1000, TG_MAX_RETRY_WAIT_MS);
+            await sleep(waitMs);
+            continue;
+        }
+        if ((transportError || code >= 500) && attempt < TG_MAX_ATTEMPTS) {
+            await sleep(400 * attempt);
+            continue;
+        }
+        return {
+            ok: false,
+            data,
+            method,
+            code,
+            description: (data && data.description) || (transportError && transportError.message) || 'telegram request failed',
+            attempts: attempt
+        };
+    }
+
+    return { ok: false, code: 0, description: 'telegram retries exhausted', attempts: attempt, method };
+}
+
+function stripReplyMarkup(payload) {
+    const copy = { ...payload };
+    delete copy.reply_markup;
+    return copy;
+}
+
+/**
+ * Send one post.
+ *
+ * - with a photo: `sendPhoto`.
+ * - on a Telegram 400 (bad HTML entity, photo URL rejected, caption too long) it
+ *   retries ONCE as a text-only `sendMessage`; if the HTML itself is the problem it
+ *   retries a second time WITHOUT `parse_mode` and with the tags stripped, so the
+ *   content still reaches the channel instead of being lost.
+ * - never throws; returns `{ ok, sentAs, messageId, ... }`.
+ */
+export async function sendTelegramPost(options = {}) {
+    const botToken = options.botToken;
+    const caption = options.caption || '';
+    const photoUrl = options.photoUrl || null;
+    const meta = options.meta || {};
+    const replyMarkup = options.replyMarkup || null;
+    const disableNotification = options.disableNotification === true;
+
+    if (!botToken) return { ok: false, sentAs: 'none', description: 'bot token missing' };
+
+    if (photoUrl) {
+        const photoPayload = {
+            chat_id: TELEGRAM_CHAT_ID,
+            photo: photoUrl,
+            caption,
+            parse_mode: 'HTML'
+        };
+        if (replyMarkup) photoPayload.reply_markup = replyMarkup;
+        if (disableNotification) photoPayload.disable_notification = true;
+
+        const photoAttempt = await callTelegramApi(botToken, 'sendPhoto', photoPayload, { ...meta, photo_host: hostOf(photoUrl), caption_len: caption.length });
+        if (photoAttempt.ok) {
+            return {
+                ok: true,
+                sentAs: 'photo',
+                messageId: photoAttempt.data && photoAttempt.data.result && photoAttempt.data.result.message_id,
+                result: photoAttempt.data && photoAttempt.data.result,
+                attempts: photoAttempt.attempts
+            };
+        }
+        if (photoAttempt.code !== 400) return { ok: false, sentAs: 'photo_failed', code: photoAttempt.code, description: photoAttempt.description };
+
+        // 400: the photo or the entities were refused → text-only fallback.
+        const textPayload = { chat_id: TELEGRAM_CHAT_ID, text: caption, parse_mode: 'HTML' };
+        if (replyMarkup) textPayload.reply_markup = replyMarkup;
+        if (disableNotification) textPayload.disable_notification = true;
+
+        const textAttempt = await callTelegramApi(botToken, 'sendMessage', textPayload, { ...meta, fallback: 'text_only', caption_len: caption.length });
+        if (textAttempt.ok) {
+            return {
+                ok: true,
+                sentAs: 'text_after_photo_failure',
+                messageId: textAttempt.data && textAttempt.data.result && textAttempt.data.result.message_id,
+                result: textAttempt.data && textAttempt.data.result,
+                attempts: photoAttempt.attempts + textAttempt.attempts
+            };
+        }
+        if (textAttempt.code !== 400) return { ok: false, sentAs: 'text_failed', code: textAttempt.code, description: textAttempt.description };
+
+        const plainPayload = stripReplyMarkup({ chat_id: TELEGRAM_CHAT_ID, text: stripHtml(caption) });
+        if (replyMarkup) plainPayload.reply_markup = replyMarkup;
+        if (disableNotification) plainPayload.disable_notification = true;
+        const plainAttempt = await callTelegramApi(botToken, 'sendMessage', plainPayload, { ...meta, fallback: 'plain_text', caption_len: caption.length });
+        if (plainAttempt.ok) {
+            return {
+                ok: true,
+                sentAs: 'plain_text',
+                messageId: plainAttempt.data && plainAttempt.data.result && plainAttempt.data.result.message_id,
+                result: plainAttempt.data && plainAttempt.data.result,
+                attempts: photoAttempt.attempts + textAttempt.attempts + plainAttempt.attempts
+            };
+        }
+        return { ok: false, sentAs: 'plain_failed', code: plainAttempt.code, description: plainAttempt.description };
+    }
+
+    const textPayload = { chat_id: TELEGRAM_CHAT_ID, text: caption, parse_mode: 'HTML' };
+    if (replyMarkup) textPayload.reply_markup = replyMarkup;
+    if (disableNotification) textPayload.disable_notification = true;
+
+    const textAttempt = await callTelegramApi(botToken, 'sendMessage', textPayload, { ...meta, caption_len: caption.length });
+    if (textAttempt.ok) {
+        return {
+            ok: true,
+            sentAs: 'text',
+            messageId: textAttempt.data && textAttempt.data.result && textAttempt.data.result.message_id,
+            result: textAttempt.data && textAttempt.data.result,
+            attempts: textAttempt.attempts
+        };
+    }
+    if (textAttempt.code !== 400) return { ok: false, sentAs: 'text_failed', code: textAttempt.code, description: textAttempt.description };
+
+    const plainPayload = { chat_id: TELEGRAM_CHAT_ID, text: stripHtml(caption) };
+    if (replyMarkup) plainPayload.reply_markup = replyMarkup;
+    if (disableNotification) plainPayload.disable_notification = true;
+    const plainAttempt = await callTelegramApi(botToken, 'sendMessage', plainPayload, { ...meta, fallback: 'plain_text', caption_len: caption.length });
+    if (plainAttempt.ok) {
+        return {
+            ok: true,
+            sentAs: 'plain_text',
+            messageId: plainAttempt.data && plainAttempt.data.result && plainAttempt.data.result.message_id,
+            result: plainAttempt.data && plainAttempt.data.result,
+            attempts: textAttempt.attempts + plainAttempt.attempts
+        };
+    }
+    return { ok: false, sentAs: 'plain_failed', code: plainAttempt.code, description: plainAttempt.description };
+}
+
+/** `TELEGRAM_DRY_RUN=1` (Worker secret/var) or an explicit `{ dryRun: true }` option. */
+function isDryRun(env, options) {
+    if (options && options.dryRun === true) return true;
+    return !!env && String(env.TELEGRAM_DRY_RUN) === '1';
+}
+
+/**
+ * Pull the plot paragraph out of the provider's description blob.
+ * The description is a field sheet ("نام فارسی: … ژانر: … خلاصه داستان: …"), so the
+ * plot has to be isolated before it can be used as a caption paragraph.
+ */
+export function extractPlotFromDescription(description) {
+    let text = String(description ?? '');
+    const labelled = text.match(/(?:خلاصه\s*(?:داستان|فیلم)?|داستان\s*(?:فیلم|سریال))\s*[:\-–]\s*([\s\S]+)/i);
+    if (labelled && labelled[1]) text = labelled[1];
+    text = text.replace(/\n\s*(?:ژانر|کارگردان|کارگردانان|سازنده|سازندگان|ستارگان|بازیگران|فرمت|کیفیت|حجم|زبان|رده\s*سن[یي]|محصول|تاریخ|پخش|شبکه|وضعیت|امتیاز)\b[\s\S]*$/i, '');
+    return normalizeSpace(stripHtml(text));
 }
 
 async function fetchHollywoodNewsFeeds() {
