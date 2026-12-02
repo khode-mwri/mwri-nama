@@ -13,7 +13,11 @@
  *   - inside the app it captures clicks on <a href="…mkv|mp4|m4v|avi|webm">,
  *     hands the URL to the native MwriDownload plugin and suppresses the
  *     WebView's own navigation;
- *   - if the native call rejects, the normal browser behaviour is restored.
+ *   - if the native call rejects, the normal browser behaviour is restored;
+ *   - inside the app it also adds one small fixed «دانلودها» button (bottom-left,
+ *     above the site's bottom nav, below its modals) that opens the native
+ *     download manager through MwriDownload#openManager. It is not a nav item and
+ *     the site can drop it at any time with MwriNative.download.removeButton().
  */
 (function () {
   'use strict';
@@ -406,6 +410,10 @@
     };
   }
 
+  function openManager() {
+    return call('openManager', {});
+  }
+
   function buildApi() {
     return {
       enqueue: function (options) {
@@ -428,6 +436,14 @@
       },
       openFile: function (id) {
         return call('openFile', withId(id));
+      },
+      /** Opens the native «دانلودهای من» screen. */
+      openManager: function () {
+        return openManager();
+      },
+      /** Drops the floating button for good (the site's own downloads page can call this). */
+      removeButton: function () {
+        removeLauncher(true);
       },
       onProgress: function (callback) {
         return subscribe(callback);
@@ -506,6 +522,130 @@
     handleDownload(event, absolute, anchor);
   }
 
+  /* ------------------------------------------------------ manager launcher */
+
+  /*
+   * A small fixed «دانلودها» pill that opens the native download manager.
+   *
+   * Placement (site CSS in /style.css):
+   *   .mobile-bottom-nav  position:fixed; height:64px; z-index:90
+   *   .modal-backdrop     z-index:1000   (details / trailer / auth modals)
+   * so the pill sits 76px above the bottom edge (64 + 12, plus the device's
+   * safe-area inset) with z-index 95: above the nav bar, below every modal, and
+   * it never overlaps the nav because it is fixed higher up. The site's own
+   * downloads page can remove it any time with
+   * `window.MwriNative.download.removeButton()`.
+   */
+  var LAUNCHER_ID = 'mwri-downloads-fab';
+  var LAUNCHER_STYLE = [
+    'position:fixed',
+    'left:12px',
+    'bottom:calc(76px + env(safe-area-inset-bottom, 0px))',
+    'z-index:95',
+    'display:inline-block',
+    'height:36px',
+    'line-height:34px',
+    'padding:0 14px',
+    'border-radius:18px',
+    'border:1px solid rgba(255,255,255,0.16)',
+    'background:rgba(20,24,34,0.92)',
+    'color:#f2f4f8',
+    'font-family:inherit',
+    'font-size:12px',
+    'font-weight:600',
+    'white-space:nowrap',
+    'cursor:pointer',
+    'box-shadow:0 6px 18px rgba(0,0,0,0.38)',
+    '-webkit-backdrop-filter:blur(8px)',
+    'backdrop-filter:blur(8px)',
+    '-webkit-tap-highlight-color:transparent',
+    'user-select:none',
+    '-webkit-user-select:none'
+  ].join(';');
+
+  var launcherInstalled = false;
+  /** Set when the site (or a future downloads page) asks for the button to go. */
+  var launcherRemovedBySite = false;
+
+  function removeLauncher(sticky) {
+    if (sticky) {
+      launcherRemovedBySite = true;
+    }
+    launcherInstalled = false;
+    var node = null;
+    try {
+      node = document.getElementById(LAUNCHER_ID);
+    } catch (error) {
+      node = null;
+    }
+    if (node && node.parentNode) {
+      try {
+        node.parentNode.removeChild(node);
+      } catch (error) {
+        /* the site already removed it */
+      }
+    }
+  }
+
+  function installLauncher() {
+    if (launcherInstalled || launcherRemovedBySite) {
+      return false;
+    }
+    if (!document.body) {
+      return false;
+    }
+    // Document-start injection runs in subframes too; the shell has no iframes,
+    // but a button inside one must never be created.
+    try {
+      if (window.top !== window.self) {
+        return false;
+      }
+    } catch (error) {
+      return false;
+    }
+    var existing = null;
+    try {
+      existing = document.getElementById(LAUNCHER_ID);
+    } catch (error) {
+      existing = null;
+    }
+    if (existing) {
+      launcherInstalled = true;
+      return true;
+    }
+
+    var button = document.createElement('button');
+    button.id = LAUNCHER_ID;
+    button.type = 'button';
+    button.setAttribute('data-mwri', 'downloads-fab');
+    button.setAttribute('aria-label', 'دانلودها');
+    button.style.cssText = LAUNCHER_STYLE;
+    button.textContent = '⬇  دانلودها';
+    button.addEventListener('click', function (event) {
+      if (event && event.preventDefault) {
+        event.preventDefault();
+      }
+      if (event && event.stopPropagation) {
+        event.stopPropagation();
+      }
+      openManager().then(function () {
+        emit('mwri:downloadmanageropened', {});
+      }, function (error) {
+        // Nothing to fall back to: the manager only exists in the app.
+        log('the download manager did not open', error);
+      });
+    }, false);
+
+    try {
+      document.body.appendChild(button);
+    } catch (error) {
+      log('could not add the downloads button', error);
+      return false;
+    }
+    launcherInstalled = true;
+    return true;
+  }
+
   /* ---------------------------------------------------------------- install */
 
   function install() {
@@ -526,18 +666,29 @@
     window.MwriNative.download = api;
     // Capture phase, so the site's own click handlers cannot navigate first.
     document.addEventListener('click', onClick, true);
+    // The manager button needs <body>; the retries below cover a document-start
+    // run where the document has no body yet.
+    installLauncher();
     emit('mwri:downloadready', {});
     return true;
   }
 
-  if (install()) {
-    return;
-  }
-  // The Capacitor bridge may be injected slightly after this shim; try once more
-  // on the two document lifecycle events and otherwise stay inert.
+  // The Capacitor runtime is injected slightly after this shim (both are
+  // document-start scripts) and <body> may not exist yet, so the install is
+  // retried on the document lifecycle events and once on a short timer. Every
+  // step is idempotent; if Capacitor never appears this shim stays inert.
   var retry = function () {
-    install();
+    if (install()) {
+      installLauncher();
+    }
   };
+
+  install();
   document.addEventListener('DOMContentLoaded', retry, false);
   window.addEventListener('load', retry, false);
+  try {
+    window.setTimeout(retry, 400);
+  } catch (error) {
+    /* no timers available: the two events above are enough */
+  }
 }());

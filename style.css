@@ -5906,3 +5906,448 @@ body.modal-open {
     color: var(--accent-gold);
 }
 
+
+/* ==========================================================================
+   Download Manager (js/downloads.js)
+   Every quality of the title on screen + a local download history.
+   ========================================================================== */
+
+/* Entry points on the movie page */
+.mwri-dl-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    margin-bottom: 1rem;
+}
+
+.mwri-dl-tool-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: rgba(229, 9, 20, 0.12);
+    border: 1px solid rgba(229, 9, 20, 0.35);
+    color: var(--text-primary);
+    border-radius: var(--radius-full);
+    padding: 0.55rem 1.1rem;
+    font-family: var(--font-family);
+    font-size: 0.9rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: var(--transition-fast);
+}
+
+.mwri-dl-tool-btn:hover {
+    background: rgba(229, 9, 20, 0.25);
+    border-color: rgba(229, 9, 20, 0.6);
+}
+
+.mwri-dl-tool-btn svg {
+    color: var(--accent-red);
+    flex: 0 0 auto;
+}
+
+.mwri-dl-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 0.4rem;
+    border-radius: var(--radius-full);
+    background: var(--accent-red);
+    color: #ffffff;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1;
+}
+
+.mwri-dl-count[hidden] {
+    display: none;
+}
+
+/* Modal shell — sits above the full-screen player (z-index 100000) */
+.mwri-dl-backdrop {
+    z-index: 100100;
+    direction: rtl;
+}
+
+.mwri-dl-card {
+    max-width: 720px;
+    padding: 1.5rem 1.5rem 1.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.mwri-dl-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+.mwri-dl-header-text {
+    min-width: 0;
+}
+
+.mwri-dl-title {
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: var(--text-primary);
+    margin: 0;
+}
+
+.mwri-dl-subtitle {
+    margin: 0.35rem 0 0;
+    font-size: 0.85rem;
+    color: var(--text-secondary);
+    line-height: 1.6;
+}
+
+.mwri-dl-close-btn {
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--border-glass);
+    background: rgba(10, 12, 19, 0.75);
+    color: #ffffff;
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: var(--transition-fast);
+}
+
+.mwri-dl-close-btn:hover {
+    background: var(--accent-red);
+}
+
+.mwri-dl-native-note {
+    margin: 0;
+    padding: 0.65rem 0.9rem;
+    border-radius: var(--radius-sm);
+    background: rgba(16, 185, 129, 0.12);
+    border: 1px solid rgba(16, 185, 129, 0.3);
+    color: #6ee7b7;
+    font-size: 0.82rem;
+    line-height: 1.6;
+}
+
+.mwri-dl-native-note[hidden],
+.mwri-dl-search[hidden] {
+    display: none;
+}
+
+.mwri-dl-search {
+    width: 100%;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-glass);
+    border-radius: var(--radius-md);
+    padding: 0.6rem 1rem;
+    color: var(--text-primary);
+    font-family: var(--font-family);
+    font-size: 0.9rem;
+    outline: none;
+}
+
+.mwri-dl-search:focus {
+    border-color: var(--accent-red);
+    box-shadow: 0 0 0 3px rgba(229, 9, 20, 0.18);
+}
+
+/* Rows */
+.mwri-dl-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    max-height: 46vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 0.15rem;
+}
+
+.mwri-dl-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-glass);
+    border-radius: var(--radius-md);
+    padding: 0.7rem 0.9rem;
+}
+
+.mwri-dl-row-main {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.mwri-dl-quality {
+    font-size: 0.95rem;
+    font-weight: 800;
+    color: var(--accent-gold);
+    direction: ltr;
+    unicode-bidi: isolate;
+}
+
+.mwri-dl-row-sub {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mwri-dl-badge {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.1rem 0.5rem;
+    border-radius: var(--radius-full);
+    white-space: nowrap;
+}
+
+.mwri-dl-badge-dub {
+    background: rgba(0, 210, 255, 0.16);
+    color: var(--accent-cyan);
+    border: 1px solid rgba(0, 210, 255, 0.35);
+}
+
+.mwri-dl-badge-sub {
+    background: rgba(16, 185, 129, 0.16);
+    color: #10b981;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.mwri-dl-badge-screener {
+    background: rgba(245, 197, 24, 0.16);
+    color: var(--accent-gold);
+    border: 1px solid rgba(245, 197, 24, 0.35);
+}
+
+.mwri-dl-badge-playing {
+    background: rgba(229, 9, 20, 0.18);
+    color: #ff6b74;
+    border: 1px solid rgba(229, 9, 20, 0.4);
+}
+
+.mwri-dl-row-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex: 0 0 auto;
+}
+
+.mwri-dl-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-glass);
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-primary);
+    font-family: var(--font-family);
+    font-size: 0.82rem;
+    font-weight: 700;
+    padding: 0.4rem 0.85rem;
+    cursor: pointer;
+    text-decoration: none;
+    transition: var(--transition-fast);
+    white-space: nowrap;
+}
+
+.mwri-dl-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.mwri-dl-btn[disabled] {
+    opacity: 0.65;
+    cursor: default;
+}
+
+.mwri-dl-btn-dl {
+    background: var(--accent-red);
+    border-color: transparent;
+    color: #ffffff;
+}
+
+.mwri-dl-btn-dl:hover {
+    background: var(--accent-red-hover);
+    box-shadow: var(--shadow-glow);
+}
+
+/* States */
+.mwri-dl-state {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    text-align: center;
+    padding: 1.5rem 1rem;
+    border-radius: var(--radius-md);
+    border: 1px dashed var(--border-glass);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--text-secondary);
+    font-size: 0.88rem;
+    line-height: 1.7;
+}
+
+.mwri-dl-spinner {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.2);
+    border-top-color: var(--accent-red);
+    animation: mxSpinnerRotate 0.85s linear infinite;
+    flex: 0 0 auto;
+}
+
+/* History */
+.mwri-dl-history-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    border-top: 1px solid var(--border-glass);
+    padding-top: 0.9rem;
+}
+
+.mwri-dl-history-label {
+    font-size: 0.88rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.mwri-dl-clear {
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-family: var(--font-family);
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0.3rem 0.5rem;
+    border-radius: var(--radius-sm);
+    transition: var(--transition-fast);
+}
+
+.mwri-dl-clear:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.mwri-dl-clear.armed {
+    color: #fca5a5;
+    background: rgba(239, 68, 68, 0.16);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.mwri-dl-history {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    max-height: 30vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.mwri-dl-history-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    padding: 0.55rem 0.7rem;
+    border-radius: var(--radius-sm);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.mwri-dl-history-main {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+}
+
+.mwri-dl-history-title {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 42ch;
+}
+
+.mwri-dl-history-meta {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    line-height: 1.5;
+}
+
+.mwri-dl-history-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex: 0 0 auto;
+}
+
+.mwri-dl-history-actions .mwri-dl-btn {
+    font-size: 0.75rem;
+    padding: 0.3rem 0.7rem;
+}
+
+.mwri-dl-history-empty {
+    padding: 1rem;
+}
+
+@media (max-width: 640px) {
+    .mwri-dl-card {
+        padding: 1.1rem 1rem 1.35rem;
+        max-height: calc(100dvh - 1.5rem);
+    }
+    .mwri-dl-list {
+        max-height: 48vh;
+    }
+    .mwri-dl-row {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+    .mwri-dl-row-actions {
+        width: 100%;
+        justify-content: flex-start;
+    }
+    .mwri-dl-row-actions .mwri-dl-btn {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
+    .mwri-dl-history-title {
+        max-width: 60vw;
+    }
+    .mwri-dl-history-actions .mwri-dl-btn {
+        flex: 1 1 auto;
+        justify-content: center;
+    }
+}/* Loading state: spinner + label, centred like the other states */
+.mwri-dl-loading {
+    color: var(--text-secondary);
+}
+
+/* Secondary row action (copy) — stays visible but never competes with «دانلود» */
+.mwri-dl-btn-copy {
+    color: var(--text-secondary);
+}
+
+.mwri-dl-btn-copy:hover {
+    color: var(--text-primary);
+}

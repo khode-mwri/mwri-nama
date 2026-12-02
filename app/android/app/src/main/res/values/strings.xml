@@ -4,4 +4,64 @@
     <string name="title_activity_main">MwriFlix</string>
     <string name="package_name">app.mwri.flix</string>
     <string name="custom_url_scheme">app.mwri.flix</string>
+
+    <!--
+      Native download manager (DownloadManagerActivity, app.mwri.flix.download).
+
+      Persian only: the app has no locale-qualified variants, so these are the
+      default strings. Numbers are converted to Persian digits in code (see
+      DownloadManagerActivity#persianDigits), which is why every placeholder that
+      carries a number is %1$s — the caller passes an already-converted string so
+      the result does not depend on the device locale.
+    -->
+    <string name="download_manager_title">دانلودهای من</string>
+    <string name="download_manager_back">بازگشت</string>
+    <string name="download_manager_back_app">بازگشت به برنامه</string>
+    <string name="download_manager_space_used">فضای مصرف‌شده: %1$s</string>
+    <string name="download_manager_clear_done">پاک‌کردن موارد تمام‌شده</string>
+    <string name="download_manager_empty_title">هنوز دانلودی ندارید</string>
+    <string name="download_manager_empty_hint">از صفحهٔ فیلم روی دکمهٔ دانلود بزنید تا فایل روی این دستگاه ذخیره شود؛ دانلودها همین‌جا نمایش داده می‌شوند.</string>
+
+    <!-- state chips -->
+    <string name="download_state_queued">در صف</string>
+    <string name="download_state_running">در حال دانلود</string>
+    <string name="download_state_running_percent">در حال دانلود %1$s٪</string>
+    <string name="download_state_paused">متوقف</string>
+    <string name="download_state_done">تمام‌شده</string>
+    <string name="download_state_failed">خطا</string>
+    <string name="download_state_canceled">لغو شد</string>
+
+    <!-- per-row actions -->
+    <string name="download_action_play">پخش</string>
+    <string name="download_action_pause">توقف</string>
+    <string name="download_action_resume">ادامه</string>
+    <string name="download_action_cancel">لغو</string>
+    <string name="download_action_delete">حذف</string>
+
+    <!-- toasts -->
+    <string name="download_action_failed">انجام این کار ممکن نشد</string>
+    <string name="download_action_unavailable">این دانلود پیدا نشد</string>
+    <string name="download_action_not_done">این فایل هنوز کامل نشده است</string>
+    <string name="download_action_no_file">فایل روی دستگاه پیدا نشد</string>
+    <string name="download_action_no_app">برنامه‌ای برای پخش این فایل نصب نیست</string>
+
+    <!-- size / meta -->
+    <string name="download_size_unknown">حجم نامشخص</string>
+    <string name="download_size_value">%1$s %2$s</string>
+    <string name="download_unit_byte">بایت</string>
+    <string name="download_unit_kilobyte">کیلوبایت</string>
+    <string name="download_unit_megabyte">مگابایت</string>
+    <string name="download_unit_gigabyte">گیگابایت</string>
+    <string name="download_untitled">دانلود بدون نام</string>
+
+    <!-- confirmations -->
+    <string name="download_confirm_delete_title">حذف دانلود</string>
+    <string name="download_confirm_delete_message">فایل «%1$s» و سابقهٔ آن حذف شود؟</string>
+    <string name="download_confirm_cancel_title">لغو دانلود</string>
+    <string name="download_confirm_cancel_message">دانلود «%1$s» متوقف و فایل ناقص آن حذف شود؟</string>
+    <string name="download_confirm_clear_title">پاک‌کردن دانلودها</string>
+    <string name="download_confirm_clear_message">همهٔ دانلودهای تمام‌شده (%1$s مورد) و فایل‌های آن‌ها حذف شوند؟</string>
+    <string name="download_confirm_clear_none">دانلود تمام‌شده‌ای برای پاک‌کردن نیست</string>
+    <string name="download_confirm_yes">حذف</string>
+    <string name="download_confirm_no">انصراف</string>
 </resources>

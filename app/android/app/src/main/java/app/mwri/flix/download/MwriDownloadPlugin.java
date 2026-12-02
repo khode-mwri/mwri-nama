@@ -8,6 +8,7 @@ package app.mwri.flix.download;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -325,6 +326,35 @@ public class MwriDownloadPlugin extends Plugin {
         } catch (RuntimeException e) {
             Log.e(TAG, "openFile failed", e);
             call.reject(DownloadStrings.ERR_OPEN, "INTERNAL", e);
+        }
+    }
+
+    /**
+     * Opens the native download manager screen («دانلودهای من»).
+     *
+     * <p>The screen ({@link DownloadManagerActivity}) is a plain Activity in this
+     * package and reads the same {@link DownloadStatusStore}, so pausing a
+     * transfer there and cancelling it from the web page are the same operation
+     * on the same queue. It is registered in {@code AndroidManifest.xml} with
+     * {@code android:exported="false"}, so only this app can start it.</p>
+     *
+     * <p>Resolves {@code { ok: true }} once the intent has been handed to the
+     * system; it does not wait for the screen to finish.</p>
+     */
+    @PluginMethod
+    public void openManager(PluginCall call) {
+        try {
+            final Activity activity = getActivity();
+            final Context target = activity != null ? activity : getContext();
+            if (target == null) {
+                call.reject(DownloadStrings.ERR_INTERNAL, "NO_CONTEXT");
+                return;
+            }
+            DownloadManagerActivity.start(target);
+            resolveOk(call);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "openManager failed", e);
+            call.reject(DownloadStrings.ERR_INTERNAL, "INTERNAL", e);
         }
     }
 

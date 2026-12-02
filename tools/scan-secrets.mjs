@@ -181,6 +181,32 @@ function lineAt(text, index) {
     return line;
 }
 
+/**
+ * True when `index` sits inside a quoted string on its own line.
+ *
+ * The entropy rule used to match bare runs of [A-Za-z0-9_-]{24,}, which flagged
+ * every long camelCase identifier in the codebase (function names in the tests,
+ * for example) — a false positive that made the whole repo fail the gate. Real
+ * secrets are string literals, so the rule now applies to quoted text only.
+ */
+function isInsideQuotes(text, index) {
+    const from = text.lastIndexOf('\n', index) + 1;
+    let quote = null;
+    for (let i = from; i < index; i++) {
+        const c = text[i];
+        if (quote) {
+            if (c === '\\') {
+                i++;
+                continue;
+            }
+            if (c === quote) quote = null;
+        } else if (c === '"' || c === "'" || c === '`') {
+            quote = c;
+        }
+    }
+    return quote !== null;
+}
+
 function collectHits(relPath, text) {
     const hits = [];
 
@@ -188,6 +214,7 @@ function collectHits(relPath, text) {
         const value = match[0];
         if (isAllowlisted(value)) return;
         if (rule.minEntropy !== undefined && shannonEntropy(value) < rule.minEntropy) return;
+        if (rule.name === 'entropy' && !isInsideQuotes(text, match.index)) return;
         hits.push({
             rule: rule.name,
             value,

@@ -42,6 +42,7 @@ MainActivity (Capacitor BridgeActivity)
           └── Capacitor plugins
                  ├── MwriPlayer     (native ExoPlayer screen)
                  ├── MwriDownload   (queue / offline)
+                 │      └── DownloadManagerActivity  (native «دانلودهای من» screen, no WebView)
                  └── MwriSecure     (token storage, biometrics)
 ```
 
@@ -108,6 +109,10 @@ clicks on anchors whose `href` matches the media allow-pattern
 `MwriNative.download.enqueue(...)`. `event.preventDefault()` must be called only
 after the native call is issued.
 
+The same shim also adds one fixed «دانلودها» button that calls
+`MwriNative.download.openManager()` — see §5.2. It exists only where the native
+plugin installed, so the website is unaffected.
+
 ### 3.3 Secure storage
 
 The web app keeps the session token in `localStorage["mwri_d1_session_token"]`.
@@ -164,9 +169,63 @@ Reuse the visual language of the web player (dark `#0b0d12`, accent red/gold).
 | `list` | — | `{ items: [{id,title,movieId,state,bytes,total,path,createdAt}] }` |
 | `pause` / `resume` / `cancel` / `remove` | `{ id }` | `{ ok: true }` |
 | `openFile` | `{ id }` | `{ ok: true }` |
+| `openManager` | — | `{ ok: true }` (the screen is starting; the call does not wait for it) |
 
 Events: `downloadProgress` `{ id, state, bytes, total, percent }`.
 `state` ∈ `QUEUED | RUNNING | PAUSED | DONE | FAILED | CANCELED`.
+
+### 5.1 Native manager screen
+
+`app/android/app/src/main/java/app/mwri/flix/download/DownloadManagerActivity.java`
+(registered as `.download.DownloadManagerActivity` in `AndroidManifest.xml` with
+`android:exported="false"`, `android:parentActivityName=".MainActivity"`,
+`android:launchMode="singleTop"`, theme `AppTheme.NoActionBar`) is the user-facing
+half of the queue: «دانلودهای من».
+
+- **No WebView, no new dependency.** Plain Android views built in code (a
+  `ScrollView` + `LinearLayout` of row cards, plus one hand-drawn progress line);
+  the feature owns no layout/drawable resource file. Same approach as
+  `PlayerActivity`.
+- **Rows** (newest first): poster tile with the title's initial, title, quality ·
+  size (Persian digits), a state chip (`در صف` / `در حال دانلود ۴۵٪` / `متوقف` /
+  `تمام‌شده` / `خطا` / `لغو شد`), an optional error line, a thin progress bar and
+  the per-state actions: `پخش` (`openFile`), `توقف`, `ادامه`, `لغو`, `حذف`.
+- **Top bar:** «فضای مصرف‌شده» (sum of `bytes`, i.e. what the queue occupies on
+  disk) and «پاک‌کردن موارد تمام‌شده» (removes every `DONE` row and its file,
+  behind a confirmation).
+- **Data:** reads `DownloadStatusStore` only (the same instance the plugin and the
+  worker use) and never mutates a `DownloadItem` directly — every state change
+  goes through `store.updateState/markDone/remove` plus
+  `DownloadScheduler.enqueue/cancel`, exactly like the plugin, so the web layer,
+  the notification's stop action and this screen can never disagree.
+- **Live updates:** the screen registers a `DownloadStatusStore.Listener` in
+  `onStart()` and removes it in `onStop()`. The listener fires on the thread that
+  mutated the store (usually the worker), so it only records the item id and posts
+  a drain to the UI thread; the drain re-reads each id and calls `Row#apply`,
+  which writes a view only when the rendered value actually changed (numbers
+  update in place, the list is never rebuilt). A 1 s tick while resumed is the
+  reconciliation safety net for missed notifications and restart normalisation;
+  nothing polls while the screen is not visible.
+- **Back:** hardware back / the top-bar «بازگشت» finish the activity, which
+  returns to the WebView shell. The empty state carries its own
+  «بازگشت به برنامه» button.
+- All copy lives in `res/values/strings.xml` under the `download_*` prefix.
+
+### 5.2 Entry point inside the app
+
+`app/native-bridge/download.js` adds one small fixed button (id
+`mwri-downloads-fab`, `data-mwri="downloads-fab"`) to the page **only when the
+native plugin installed**:
+
+- bottom-left, `bottom: calc(76px + env(safe-area-inset-bottom, 0px))` — i.e. 12 px
+  above the site's 64 px `.mobile-bottom-nav`;
+- `z-index: 95`: above the bottom nav (90), below `.modal-backdrop` (1000) and the
+  player modals (100000), so it never covers a dialog;
+- it is a `<button>` with an accessible label, adds no nav item and no layout
+  change, and the site may drop it at any time with
+  `window.MwriNative.download.removeButton()`;
+- `window.MwriNative.download.openManager()` is available regardless of the
+  button (that is what the site's own downloads page should call).
 
 Rules:
 
@@ -226,6 +285,26 @@ gate is fail-open, and a browser (no header, no UA token) is never refused.
 
 Shared files (`build.gradle`, manifest, `strings.xml`, `MainActivity.java`) are
 **lead-owned**. Submit requested lines via `app/docs/REQUESTS.md`.
+
+Exception, once, for the download manager (§5.1/§5.2): the feature added exactly
+three lead-owned lines and nothing else —
+
+1. `AndroidManifest.xml`: one `<activity android:name=".download.DownloadManagerActivity" …>`
+   entry (no permission, no new `<service>`);
+2. `res/values/strings.xml`: the `download_*` strings for the manager;
+3. `app/docs/NATIVE-CONTRACT.md`: this section.
+
+`MainActivity.java` is untouched: the activity is started from
+`MwriDownloadPlugin#openManager()` (already a registered plugin) and from the
+bridge button, so no new `registerPlugin` call is needed. Proguard is untouched
+as well — see §5.1's note below.
+
+> **R8:** `DownloadManagerActivity` needs **no** keep rule. It is a manifest
+> component (AGP feeds manifest component names to R8) and it is also referenced
+> directly by `new Intent(context, DownloadManagerActivity.class)` inside the
+> kept `MwriDownloadPlugin`, so neither R8 nor resource shrinking can remove it.
+> Do not add `-keep class app.mwri.flix.download.DownloadManagerActivity`; it
+> would only grow the APK.
 
 Plugin registration happens in `MainActivity.java` (lead-owned). Each plugin
 class must be importable and constructible with the signature:

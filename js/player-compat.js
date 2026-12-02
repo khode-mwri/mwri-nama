@@ -204,6 +204,9 @@
       });
 
     probeCache[probeUrl] = { at: now, promise: promise };
+    // The cache exists to dedupe the double `error` event of one failure; a long
+    // session across many titles would otherwise keep an entry per URL forever.
+    if (Object.keys(probeCache).length > 40) probeCache = {};
     return promise;
   }
 
@@ -302,6 +305,21 @@
     if (info.code !== 'NETWORK') addAppCta();
   }
 
+  /**
+   * Shown for the few seconds the probe needs (a dead Iranian origin can hold the
+   * Worker's subrequest for ~6s). Without it the banner kept the player's default
+   * "this file is MKV" claim, which is wrong for the dominant cause and makes the
+   * user look for a codec problem that does not exist.
+   */
+  function applyPendingLabel() {
+    var banner = document.getElementById('mx-error-banner');
+    if (!banner) return;
+    var titleEl = banner.querySelector('div');
+    var bodyEl = banner.querySelector('p');
+    if (titleEl) titleEl.textContent = '⚠️ پخش آنلاین این فایل ممکن نشد';
+    if (bodyEl) bodyEl.textContent = 'در حال بررسی علت با سرور سایت… چند لحظه صبر کنید.';
+  }
+
   function patchPlayer() {
     var player = window.mxPlayer;
     if (!player || typeof player.onError !== 'function') return false;
@@ -325,6 +343,10 @@
       try {
         errCode = (video && video.error && video.error.code) || 0;
       } catch (e) {}
+
+      // Replace the player's codec guess immediately; the probe result (Persian
+      // reason + working actions) lands a few seconds later.
+      applyPendingLabel();
 
       diagnose(playerSource(player), errCode)
         .then(applyLabel)

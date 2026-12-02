@@ -44,12 +44,20 @@ class MXPlayer {
         this.savedResumeTime = 0;
         this.resumeTimer = null;
         this.hudTimer = null;
+        this.fallbackTimer = null;
+        this.lastTouchAt = 0;
+        this._initialized = false;
     }
 
     init() {
+        // Idempotent: the bundles are also re-evaluated when the WebView restores a
+        // page, and a second bind() doubled every listener (every click ran twice,
+        // every key needed two presses).
+        if (this._initialized) return;
         this.modal = document.getElementById('video-player-modal');
         this.video = document.getElementById('mx-video-element');
         if (!this.modal || !this.video) return;
+        this._initialized = true;
 
         this.bindEvents();
         this.bindGestures();
@@ -118,6 +126,11 @@ class MXPlayer {
         gestureArea?.addEventListener('click', (e) => {
             if (this.isLocked) return;
             if (e.pointerType === 'touch' || e.detail === 0) return;
+            // Phones deliver a synthetic `click` (detail = 1, no pointerType) right
+            // after the `touchend` the gesture handler already acted on, so one
+            // double-tap seeked +10s twice (+20s) and one tap both toggled the
+            // controls and play/pause. Ignore clicks that echo a handled touch.
+            if (Date.now() - (this.lastTouchAt || 0) < 700) return;
 
             const now = Date.now();
             const isDouble = (now - lastDesktopClick < 350) && (Math.abs(e.clientX - lastDesktopX) < 60);
@@ -148,7 +161,11 @@ class MXPlayer {
         // Video State Listeners with Buffering Spinner
         this.video.addEventListener('play', () => {
             this.updatePlayButton(true);
-            this.showSpinner(false);
+            // Do NOT drop the spinner here: `play` fires as soon as play() is
+            // accepted, i.e. while /api/stream is still connecting. Hiding it there
+            // left the user in front of a black screen with no feedback while the
+            // stream was being resolved (and forever when the origin hangs).
+            if (this.video.readyState >= 3) this.showSpinner(false);
         });
         this.video.addEventListener('pause', () => {
             this.updatePlayButton(false);
@@ -432,6 +449,9 @@ class MXPlayer {
         }, { passive: true });
 
         area.addEventListener('touchend', (e) => {
+            // Stamp the tap so the synthetic `click` the browser fires right after it
+            // is not handled a second time by the desktop click handler.
+            this.lastTouchAt = Date.now();
             if (this.isLocked) return;
 
             if (this.isSwiping) {
@@ -484,15 +504,25 @@ class MXPlayer {
     bindKeyboard() {
         document.addEventListener('keydown', (e) => {
             if (!this.modal || !this.modal.classList.contains('active')) return;
+            if (e.defaultPrevented) return;
 
+            // Escape is the one shortcut that must survive every state: it leaves
+            // fullscreen, then the subtitle sheet, then the player.
             if (e.key === 'Escape') {
-                if (document.fullscreenElement) {
-                    document.exitFullscreen();
+                if (document.fullscreenElement || document.webkitFullscreenElement) {
+                    this.exitFullscreenSafe();
+                } else if (document.getElementById('mx-sub-sheet')?.classList.contains('active')) {
+                    this.closeSubtitleSheet();
                 } else {
                     this.close();
                 }
                 return;
             }
+
+            // The subtitle URL field lives inside the player: typing in it must not
+            // seek, mute or pause the video (arrow keys moved the caret *and* the
+            // film; space paused it instead of typing a space).
+            if (this.isTextEntry(e.target)) return;
 
             if (this.isLocked) {
                 if (e.key === 'l' || e.key === 'L') this.toggleLock();
@@ -516,13 +546,13 @@ class MXPlayer {
                     break;
                 case 'ArrowUp':
                     e.preventDefault();
-                    this.setVolume(this.video.volume + 0.1);
-                    this.showHud('volume', Math.round(this.video.volume * 100));
+                    this.setVolume((this.video.volume || 0) + 0.1);
+                    this.showHud('volume', Math.round((this.video.volume || 0) * 100));
                     break;
                 case 'ArrowDown':
                     e.preventDefault();
-                    this.setVolume(this.video.volume - 0.1);
-                    this.showHud('volume', Math.round(this.video.volume * 100));
+                    this.setVolume((this.video.volume || 0) - 0.1);
+                    this.showHud('volume', Math.round((this.video.volume || 0) * 100));
                     break;
                 case 'f':
                 case 'F':
@@ -533,7 +563,7 @@ class MXPlayer {
                 case 'M':
                     e.preventDefault();
                     this.video.muted = !this.video.muted;
-                    this.showHud('volume', this.video.muted ? 0 : Math.round(this.video.volume * 100));
+                    this.showHud('volume', this.video.muted ? 0 : Math.round((this.video.volume || 0) * 100));
                     break;
                 case 'l':
                 case 'L':
@@ -541,6 +571,37 @@ class MXPlayer {
                     break;
             }
         });
+    }
+
+    /** True when the keystroke belongs to a form field, not to the player. */
+    isTextEntry(target) {
+        const el = target && target.nodeType === 1 ? target : null;
+        if (!el) return false;
+        const tag = String(el.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') return true;
+        return el.isContentEditable === true;
+    }
+
+    /**
+     * Leave fullscreen without ever throwing.
+     * Safari/iOS exposes only `webkitExitFullscreen`, so the old
+     * `document.exitFullscreen()` call inside the Escape branch threw a
+     * TypeError there — pressing Escape with the player in native fullscreen
+     * left it stuck fullscreen with no keyboard exit.
+     */
+    exitFullscreenSafe() {
+        try {
+            if (typeof document.exitFullscreen === 'function') {
+                const p = document.exitFullscreen();
+                if (p && typeof p.catch === 'function') p.catch(() => {});
+                return;
+            }
+            if (typeof document.webkitExitFullscreen === 'function') {
+                document.webkitExitFullscreen();
+            }
+        } catch (e) {
+            // Already out of fullscreen, or the API refused: nothing to do.
+        }
     }
 
     /**
@@ -554,7 +615,16 @@ class MXPlayer {
      * Open player with movie & source URL
      */
     play(movie, sourceUrl, qualityTitle = '', availableSources = []) {
+        // Without the markup there is nothing to drive; the old code threw a
+        // TypeError on `.classList` and left a dead player in the page.
+        if (!this.modal || !this.video) return;
+
         const wasOpen = this.isOpen();
+        // A quality switch re-enters play() for the *same* movie. That is a reload,
+        // not a new session: it must not re-offer "continue from 10:00" over the
+        // video the user just resumed.
+        const isQualitySwitch = !!(wasOpen && movie && this.currentMovie &&
+            String(this.currentMovie.id) === String(movie.id));
 
         // Re-entering play() for another quality must not inherit anything from the
         // previous call: the one-shot direct fallback, the old resume time/banner and
@@ -594,8 +664,8 @@ class MXPlayer {
             window.history.pushState({ modal: 'mx-player' }, '', window.location.href);
         }
 
-        // Check Resume Time
-        this.checkSavedProgress(movie.id);
+        // Check Resume Time (skipped for a quality switch of the same movie)
+        if (!isQualitySwitch) this.checkSavedProgress(movie && movie.id);
 
         // Show buffering spinner while loading initial frames
         this.showSpinner(true);
@@ -606,7 +676,7 @@ class MXPlayer {
         });
 
         // Start Periodic Auto-Save Progress
-        this.startAutoSave(movie.id);
+        this.startAutoSave(movie && movie.id);
         this.showControls();
     }
 
@@ -658,6 +728,17 @@ class MXPlayer {
 
         this.closeSubtitleSheet();
         this.stopAutoSave();
+        // Timers armed by showControls()/showHud()/a pending tap must not fire into
+        // the next session: a stale 3.5s hide could blank the fresh controls, a stale
+        // 8s resume timer could hide the new movie's banner.
+        clearTimeout(this.controlsTimeout);
+        this.controlsTimeout = null;
+        clearTimeout(this.hudTimer);
+        this.hudTimer = null;
+        clearTimeout(this.tapTimer);
+        this.tapTimer = null;
+        clearTimeout(this.resumeTimer);
+        this.resumeTimer = null;
         // Drop the subtitle <track> and its blob before the element reloads, otherwise
         // a dead track (revoked object URL) stays attached and the next session
         // inherits it.
@@ -688,13 +769,7 @@ class MXPlayer {
             try { screen.orientation.unlock(); } catch (e) {}
         }
         if (document.fullscreenElement || document.webkitFullscreenElement) {
-            try {
-                if (document.exitFullscreen) {
-                    document.exitFullscreen().catch(() => {});
-                } else if (document.webkitExitFullscreen) {
-                    document.webkitExitFullscreen();
-                }
-            } catch (e) {}
+            this.exitFullscreenSafe();
         }
         this.currentMovie = null;
         this.currentSource = null;
@@ -875,13 +950,7 @@ class MXPlayer {
                 try { screen.orientation.unlock(); } catch (e) {}
             }
             if (document.fullscreenElement || document.webkitFullscreenElement) {
-                try {
-                    if (document.exitFullscreen) {
-                        document.exitFullscreen().catch(() => {});
-                    } else if (document.webkitExitFullscreen) {
-                        document.webkitExitFullscreen();
-                    }
-                } catch (e) {}
+                this.exitFullscreenSafe();
             }
             this.modal.classList.remove('pseudo-landscape');
             this.showHud('rotate', 'عمودی');
@@ -910,13 +979,7 @@ class MXPlayer {
                 screen.orientation.lock('landscape').catch(() => {});
             }
         } else {
-            try {
-                if (document.exitFullscreen) {
-                    document.exitFullscreen().catch(() => {});
-                } else if (document.webkitExitFullscreen) {
-                    document.webkitExitFullscreen();
-                }
-            } catch (e) {}
+            this.exitFullscreenSafe();
             if (screen.orientation && screen.orientation.unlock) {
                 try { screen.orientation.unlock(); } catch (e) {}
             }
@@ -925,12 +988,33 @@ class MXPlayer {
         }
     }
 
+    /** Picture-in-Picture, with an honest answer when the browser has none. */
     togglePiP() {
         if (document.pictureInPictureElement) {
-            document.exitPictureInPicture().catch(() => {});
-        } else if (document.pictureInPictureEnabled && this.video) {
-            this.video.requestPictureInPicture().catch(() => {});
+            const exit = document.exitPictureInPicture;
+            if (typeof exit === 'function') {
+                try {
+                    const p = exit.call(document);
+                    if (p && typeof p.catch === 'function') p.catch(() => {});
+                } catch (e) {}
+            }
+            return;
         }
+        const request = this.video && this.video.requestPictureInPicture;
+        if (document.pictureInPictureEnabled && typeof request === 'function') {
+            try {
+                const p = request.call(this.video);
+                if (p && typeof p.catch === 'function') {
+                    p.catch(() => window.app?.showToast('باز کردن تصویر در تصویر ممکن نشد.'));
+                }
+            } catch (e) {
+                window.app?.showToast('باز کردن تصویر در تصویر ممکن نشد.');
+            }
+            return;
+        }
+        // iOS Safari / older WebViews expose no Picture-in-Picture API at all: the
+        // button used to do nothing, which reads as a broken control.
+        window.app?.showToast('مرورگر شما از «تصویر در تصویر» پشتیبانی نمی‌کند.');
     }
 
     /**
@@ -943,7 +1027,7 @@ class MXPlayer {
 
         let text = '';
         try {
-            text = await file.text();
+            text = await this.readSubtitleFile(file);
         } catch (err) {
             window.app?.showToast('خواندن فایل زیرنویس ممکن نشد.');
             if (input) input.value = '';
@@ -970,6 +1054,42 @@ class MXPlayer {
         // Reset the picker, otherwise choosing the same file again fires no `change`
         // and the user sees nothing happen.
         if (input) input.value = '';
+    }
+
+    /**
+     * Read a picked file as text.
+     * `File.prototype.text()` only exists from Chrome 76 / Safari 14; the Android
+     * WebView on older devices (and Firefox ESR) has no such method, so the old
+     * `await file.text()` threw and every upload ended in «خواندن فایل … ممکن نشد»
+     * even for a perfectly valid SRT.
+     */
+    readSubtitleFile(file) {
+        if (typeof file.text === 'function') {
+            return file.text();
+        }
+        return new Promise((resolve, reject) => {
+            if (typeof FileReader !== 'function') {
+                reject(new Error('FileReader unavailable'));
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = () => {
+                const result = reader.result;
+                if (typeof result === 'string') {
+                    resolve(result);
+                    return;
+                }
+                // ArrayBuffer result → decode as UTF-8 (a BOM is stripped downstream).
+                try {
+                    const bytes = new Uint8Array(result);
+                    resolve(new TextDecoder('utf-8').decode(bytes));
+                } catch (e) {
+                    reject(e);
+                }
+            };
+            reader.onerror = () => reject(reader.error || new Error('read failed'));
+            reader.readAsText(file, 'utf-8');
+        });
     }
 
     /**
@@ -1025,8 +1145,11 @@ class MXPlayer {
                 continue;
             }
 
-            // SRT cue number: drop it when the next non-empty line is a timing line.
-            if (/^\d{1,6}$/.test(line.trim())) {
+            // SRT cue number: drop it when the next line is a timing line. Only at
+            // the start of a cue block — a subtitle whose *text* is a bare number
+            // («۲» or «2») was otherwise thrown away, because the next non-empty
+            // line after its payload is the following cue's timestamp.
+            if (/^\d{1,6}$/.test(line.trim()) && (!out.length || lastWasBlank)) {
                 let j = i + 1;
                 while (j < lines.length && !lines[j].trim()) j++;
                 if (j < lines.length && TIMING.test(lines[j])) continue;
@@ -1152,6 +1275,17 @@ class MXPlayer {
         if (otherSources.length > 0 && altSection && altList) {
             altSection.style.display = 'block';
             altList.innerHTML = '';
+
+            // The heading used to be the fixed «نسخه‌های دیگر با زیرنویس فارسی
+            // چسبیده» even when the list only held dubbed or untouched versions,
+            // which promised a subtitle that the played file would not have.
+            const titleEl = altSection.querySelector('.mx-sub-section-title');
+            if (titleEl) {
+                const allSubbed = otherSources.every(s => s.isSubbed || /زیرنویس|hardsub/i.test(`${s.quality || ''} ${s.url || ''}`));
+                titleEl.textContent = allSubbed
+                    ? `نسخه‌های دیگر با زیرنویس فارسی چسبیده (${otherSources.length}):`
+                    : `نسخه‌ها و کیفیت‌های دیگر این عنوان (${otherSources.length}):`;
+            }
             otherSources.forEach(src => {
                 const item = document.createElement('div');
                 item.className = 'mx-sub-quality-item';
@@ -1236,13 +1370,25 @@ class MXPlayer {
      * Resume Playback Memory
      */
     checkSavedProgress(movieId) {
+        if (!movieId) return;
         try {
             const raw = localStorage.getItem(`mwri_progress_${movieId}`);
             if (!raw) return;
             const data = JSON.parse(raw);
-            if (data && data.currentTime > 15 && (!data.duration || data.currentTime < data.duration * 0.95)) {
-                this.savedResumeTime = data.currentTime;
-                this.showResumeBanner(data.currentTime);
+            if (!data) return;
+            const at = Number(data.currentTime) || 0;
+            const dur = Number(data.duration) || 0;
+
+            // Within 30s of the end the film was finished: offering «ادامه از
+            // ۱:۳۵:۲۰» for a ۱:۳۵:۴۰ film only produced an instant `ended`. Drop the
+            // stale entry so the next open starts cleanly.
+            if (dur > 0 && at >= dur - 30) {
+                try { localStorage.removeItem(`mwri_progress_${movieId}`); } catch (e) {}
+                return;
+            }
+            if (at > 15) {
+                this.savedResumeTime = at;
+                this.showResumeBanner(at);
             }
         } catch (e) {}
     }
@@ -1270,6 +1416,7 @@ class MXPlayer {
 
     startAutoSave(movieId) {
         this.stopAutoSave();
+        if (!movieId) return;
         this.saveInterval = setInterval(() => {
             if (this.video && !this.video.paused && this.video.currentTime > 5) {
                 try {
@@ -1292,8 +1439,12 @@ class MXPlayer {
 
     onTimeUpdate() {
         const cur = this.video.currentTime || 0;
-        const dur = this.video.duration || 1;
-        const percent = (cur / dur) * 100;
+        // `duration` is NaN until metadata is known and Infinity for a live stream.
+        // The old `|| 1` fallback turned that into percentages like 3000%, which
+        // painted the played bar across the whole player.
+        const dur = this.video.duration;
+        if (!Number.isFinite(dur) || dur <= 0) return;
+        const percent = Math.max(0, Math.min(100, (cur / dur) * 100));
 
         const scrubber = document.getElementById('mx-timeline-scrubber');
         if (scrubber && !this.isSwiping && !this.isScrubbing) {
@@ -1315,8 +1466,9 @@ class MXPlayer {
         if (!this.video || !this.video.buffered || this.video.buffered.length === 0) return;
         try {
             const bufferedEnd = this.video.buffered.end(this.video.buffered.length - 1);
-            const dur = this.video.duration || 1;
-            const percent = (bufferedEnd / dur) * 100;
+            const dur = this.video.duration;
+            if (!Number.isFinite(dur) || dur <= 0) return;
+            const percent = Math.max(0, Math.min(100, (bufferedEnd / dur) * 100));
             const bufBar = document.getElementById('mx-buffered-bar');
             if (bufBar) bufBar.style.width = `${percent}%`;
         } catch (err) {
@@ -1342,16 +1494,56 @@ class MXPlayer {
         console.warn('Playback error or unsupported codec in browser:', e);
 
         // 1. If currently using proxy and haven't tried direct source fallback yet, try direct source URL
-        if (!this.hasTriedDirectFallback && this.currentSource && this.video && this.video.src.includes('/api/stream')) {
+        //    — but never when the page is https and the source is http: every catalog
+        //    origin is `http://…`, the browser blocks that as mixed content, so the
+        //    retry could only fail. It cost a second network attempt against a host
+        //    the page can never reach (and, on a slow block, hid the honest banner
+        //    behind a spinner that never resolved).
+        const canFallBackDirectly = !!this.currentSource
+            && !this.hasTriedDirectFallback
+            && this.video
+            && this.video.src.includes('/api/stream')
+            && !this.isMixedContentBlocked(this.currentSource);
+        if (canFallBackDirectly) {
             console.log('Proxy stream error, attempting direct playback fallback...');
             this.hasTriedDirectFallback = true;
             this.video.src = this.currentSource;
             this.video.load();
             this.video.play().catch(() => {});
+            // A blocked/aborted fallback does not always fire `error` again; without
+            // this watchdog the player stayed on the spinner forever.
+            this.armFallbackWatchdog();
             return;
         }
 
-        // 2. Show rich error banner with external player actions (MX Player, VLC, System player, download)
+        this.showErrorBanner();
+    }
+
+    /** True when the browser is guaranteed to refuse this URL (https page, http media). */
+    isMixedContentBlocked(url) {
+        try {
+            return window.location.protocol === 'https:' && /^http:\/\//i.test(String(url || ''));
+        } catch (e) {
+            return false;
+        }
+    }
+
+    armFallbackWatchdog() {
+        clearTimeout(this.fallbackTimer);
+        this.fallbackTimer = setTimeout(() => {
+            this.fallbackTimer = null;
+            if (!this.isOpen()) return;
+            const video = this.video;
+            const playing = video && !video.paused && video.readyState >= 3;
+            if (!playing) this.showErrorBanner();
+        }, 9000);
+    }
+
+    showErrorBanner() {
+        clearTimeout(this.fallbackTimer);
+        this.fallbackTimer = null;
+
+        // Show rich error banner with external player actions (MX Player, VLC, System player, download)
         const banner = document.getElementById('mx-error-banner');
         if (!banner) return;
 
@@ -1379,18 +1571,30 @@ class MXPlayer {
                 <a href="${attr(src)}" id="mx-error-download-btn" class="btn-secondary" target="_blank" rel="noopener noreferrer" style="font-size: 0.85rem; padding: 0.5rem 1rem; display: inline-flex; align-items: center; gap: 0.4rem;">
                     <span>⬇️</span> دانلود مستقیم فایل
                 </a>
-                <button id="mx-error-copy-btn" class="btn-secondary" style="font-size: 0.85rem; padding: 0.5rem 1rem;">
+                <button id="mx-error-dl-more-btn" type="button" class="btn-secondary" style="font-size: 0.85rem; padding: 0.5rem 1rem;">
+                    ⬇️ دانلود با کیفیت دیگر
+                </button>
+                <button id="mx-error-copy-btn" type="button" class="btn-secondary" style="font-size: 0.85rem; padding: 0.5rem 1rem;">
                     📋 کپی لینک استریم
                 </button>
-                <button id="mx-error-close-btn" class="btn-secondary" style="font-size: 0.85rem; padding: 0.5rem 0.8rem;">
+                <button id="mx-error-close-btn" type="button" class="btn-secondary" style="font-size: 0.85rem; padding: 0.5rem 0.8rem;">
                     بستن
                 </button>
             `;
 
             document.getElementById('mx-error-copy-btn')?.addEventListener('click', () => {
-                navigator.clipboard.writeText(src).then(() => {
-                    window.app?.showToast('لینک استریم با موفقیت کپی شد!');
-                });
+                this.copyText(src, 'لینک استریم با موفقیت کپی شد!', 'کپی لینک ممکن نشد؛ لینک را دستی از دکمهٔ «دانلود مستقیم» بردارید.');
+            });
+            // Opens the site-wide download manager (js/downloads.js) for the movie or
+            // episode currently loaded, so every quality is one tap away when the
+            // browser cannot play the file at all.
+            document.getElementById('mx-error-dl-more-btn')?.addEventListener('click', () => {
+                const manager = window.mwriDownloads;
+                if (manager && typeof manager.openForPlayer === 'function') {
+                    manager.openForPlayer();
+                } else {
+                    window.app?.showToast('مدیریت دانلود در دسترس نیست.');
+                }
             });
             document.getElementById('mx-error-close-btn')?.addEventListener('click', () => {
                 banner.classList.remove('show');
@@ -1398,6 +1602,45 @@ class MXPlayer {
         }
 
         banner.classList.add('show');
+    }
+
+    /**
+     * Copy text with a fallback that works on http:// pages and old WebViews,
+     * where `navigator.clipboard` does not exist at all (the old code threw a
+     * TypeError inside the click handler and the button looked dead).
+     */
+    copyText(text, okMessage, errorMessage) {
+        const value = String(text == null ? '' : text);
+        const done = () => window.app?.showToast ? window.app.showToast(okMessage) : null;
+        const fail = () => window.app?.showToast ? window.app.showToast(errorMessage || 'کپی ناموفق بود.') : null;
+
+        const legacyCopy = () => {
+            try {
+                const area = document.createElement('textarea');
+                area.value = value;
+                area.setAttribute('readonly', 'readonly');
+                area.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0;';
+                document.body.appendChild(area);
+                area.select();
+                area.setSelectionRange(0, value.length);
+                const ok = document.execCommand && document.execCommand('copy');
+                area.remove();
+                if (ok) done();
+                else fail();
+            } catch (e) {
+                fail();
+            }
+        };
+
+        try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                navigator.clipboard.writeText(value).then(done, legacyCopy);
+                return;
+            }
+        } catch (e) {
+            // fall through to the legacy path
+        }
+        legacyCopy();
     }
 
     showHud(type, value) {
@@ -1497,6 +1740,11 @@ class MXPlayer {
 
 // Global instance
 window.mxPlayer = new MXPlayer();
-document.addEventListener('DOMContentLoaded', () => {
+// All site bundles are `defer`, so DOMContentLoaded normally fires after this file.
+// If the script is injected later (WebView reload, a slow deferred chain) the event
+// has already fired and init() would never run — the player was dead in that case.
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => window.mxPlayer.init());
+} else {
     window.mxPlayer.init();
-});
+}

@@ -520,3 +520,52 @@ same-origin acceptance, HMAC behaviour, the endpoint whitelist (valid + traversa
 + unknown shapes), 403/401/400/503/429 route behaviour, the logged-in
 `?token=` player flow, HEAD, and that upstream failures leak nothing.
 
+## web-player
+
+Owner: `web-player` (this round).
+Scope: `js/player.js`, `js/player-compat.js`, `js/downloads.js` (new),
+`index.html` (player markup + download modal), `style.css`.
+
+### 1. BLOCKING for a complete source-quality sheet — `js/app.js` (owned by another agent)
+
+The player only ever receives the sources of the *tab that was active when the
+user pressed play*:
+
+    js/app.js:2976   window.mxPlayer.play(this.selectedMovie, url, quality, activeTab.items);
+    js/app.js:3459   window.mxPlayer.play(epMovie, url, quality, sources);
+
+Inside the player, «زیرنویس» → «نسخه‌ها و کیفیت‌های دیگر این عنوان»
+(`openSubtitleSheet`) and the download manager (`mxPlayer.availableSources`) can
+only list what was passed in. Someone who presses play on a «دوبله فارسی» row
+therefore never sees the «زیرنویس چسبیده» or «نسخه پرده‌ای» versions of the same
+title: they exist in another tab of the page sheet, but are invisible from the
+player.
+
+Fix — pass every tab instead of the active one. Exactly one expression changes:
+`renderTabItems` already closes over `tabs`.
+
+    // js/app.js, next to `const tabs = [];` (around line 2907):
+    const allSourceItems = tabs.reduce((acc, t) => acc.concat(t.items), []);
+
+    // js/app.js:2976 — use it instead of activeTab.items:
+    window.mxPlayer.play(this.selectedMovie, url, quality, allSourceItems);
+
+The episode branch (js/app.js:3459) already passes that episode's whole source
+list, so it needs nothing. The player de-duplicates by URL and filters the
+currently playing source out of the list, so a longer array is safe.
+
+### 2. Nice to have — `data-quality` on every download row
+
+`js/downloads.js` labels a row from the rendered `.source-label` text when
+`data-quality` is absent. Episode rows (js/app.js:3437) set it; the movie rows
+(js/app.js:2953) set it on `.btn-play-online` as well, so nothing is required —
+only keep those two attributes when the markup is refactored.
+
+### 3. No shell/Android change requested
+
+The player and the download manager are pure web files. Inside the app they call
+`window.MwriNative.download.openManager()` and `.removeButton()` (both owned by
+`app-downloader`) and fall back to the web UI when those do not exist, so no
+`MainActivity` / manifest / `app/scripts` edit is needed for this round.
+
+

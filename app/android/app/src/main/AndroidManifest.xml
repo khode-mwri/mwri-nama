@@ -56,6 +56,21 @@
             android:theme="@style/AppTheme.NoActionBar"
             android:hardwareAccelerated="true" />
 
+        <!-- Native download manager («دانلودهای من»): plain Android views over
+             DownloadStatusStore, no WebView. Started from MwriDownloadPlugin#
+             openManager() and from the bridge's floating «دانلودها» button, so
+             it stays unexported: no other app may open the user's download list.
+             parentActivityName drives the system "navigate up" back to the shell;
+             singleTop keeps a second start call from stacking duplicates. -->
+        <activity
+            android:name=".download.DownloadManagerActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:parentActivityName=".MainActivity"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:hardwareAccelerated="true" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

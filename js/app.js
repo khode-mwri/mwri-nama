@@ -6,6 +6,25 @@
  * Handles routing, UI state, rendering, modals, and user lists.
  */
 
+// --- Hero slider source -----------------------------------------------------
+// The hero shows the hand-curated «معروف‌ترین‌ها و بولدترین‌ها» titles from
+// js/hero-curated.js, resolved against the live catalog. Newest releases are only
+// a fallback for the case where the catalog resolves almost nothing from that list.
+const HERO_SLIDE_COUNT = 10;
+const HERO_MIN_CURATED = 8; // fewer curated matches than this -> newest fallback
+const HERO_CACHE_KEY = 'mwri_hero_curated_v';
+const HERO_CACHE_TTL_MS = 30 * 60 * 1000;
+
+// Catalog slices the hero reads after the two IMDb-Top-250 pages (4 requests in
+// total, all cached for 30 min by js/api.js). Genre ids in this catalog: 19 is
+// «علمی-تخیلی» and 20 is «فانتزی»; read by IMDb rating they are what surfaces the
+// modern blockbusters the top-250 pages push into their tail — Interstellar,
+// Avengers: Endgame, Dune, Star Wars, The Lord of the Rings.
+const HERO_EXTRA_SLICES = [
+    { type: 'movie', genreId: 19, order: 'imdb' },
+    { type: 'movie', genreId: 20, order: 'imdb' }
+];
+
 class CinemaApp {
     constructor() {
         this.currentRoute = null;
@@ -31,6 +50,7 @@ class CinemaApp {
         };
         this.isPreloadingFeeds = false;
         this.isLoadingMore = false;
+        this.heroResolving = false;
         this.authMode = 'login';
         this.signupWithGmail = false;
         this.loginWithOtp = false;
@@ -1487,19 +1507,19 @@ class CinemaApp {
         try {
             const priorityCount = Math.min(3, rowConfigs.length);
 
-            // Fast-path: kick off hero banner immediately as soon as row 0 resolves
-            if (isHome && rowConfigs[0]) {
-                rowConfigs[0].fetcher().then(rawItems => {
-                    const cleaned = this.cleanItems(rawItems || []);
-                    if (cleaned.length > 0 && (!this.heroSlides || this.heroSlides.length === 0)) {
-                        this.heroSlides = cleaned.slice(0, 7);
-                        this.initHeroSlider(this.heroSlides);
-                    }
-                }).catch(() => {});
+            // Hero banner: curated «most famous» titles (newest releases only as a
+            // fallback). Row 0 is the newest-movies feed; it is fetched once here
+            // and reused below so the hero does not add a request of its own.
+            const latestMovies = isHome && rowConfigs[0] ? rowConfigs[0].fetcher().catch(() => []) : null;
+            if (latestMovies) {
+                this.initCuratedHero(() => latestMovies);
             }
 
             const initialResults = await Promise.all(
-                rowConfigs.slice(0, priorityCount).map(c => c.fetcher().catch(() => []))
+                rowConfigs.slice(0, priorityCount).map((c, i) => {
+                    if (i === 0 && latestMovies) return latestMovies;
+                    return c.fetcher().catch(() => []);
+                })
             );
 
             // Preserve height during DOM replacement to completely eliminate CLS
@@ -1510,11 +1530,6 @@ class CinemaApp {
 
             container.innerHTML = '';
             const cleanedInitial = initialResults.map(list => this.cleanItems(list || []));
-
-            if (isHome && cleanedInitial[0] && cleanedInitial[0].length > 0 && (!this.heroSlides || this.heroSlides.length === 0)) {
-                this.heroSlides = cleanedInitial[0].slice(0, 7);
-                this.initHeroSlider(this.heroSlides);
-            }
 
             for (let i = 0; i < priorityCount; i++) {
                 const config = rowConfigs[i];
@@ -1627,6 +1642,157 @@ class CinemaApp {
         await this.selectGenre(genreId, title);
     }
 
+    /**
+     * Hero slider data source: the curated «معروف‌ترین‌ها و بولدترین‌ها» list.
+     *
+     * Why: the hero used to be whatever `getLatestMovies` returned, i.e. today's
+     * newest upload — usually a title nobody has heard of. The hand-written list in
+     * js/hero-curated.js is resolved against the live catalog instead, so slide 1
+     * is a film the audience actually searches for.
+     *
+     * The methods below keep that resolution cheap and safe:
+     *   heroCacheKey/getCachedHeroSlides/storeHeroSlides — 30-minute session cache
+     *   filterHeroSlides      — structural validation (poster, id, no duplicates)
+     *   resolveCuratedHeroSlides — catalog pages -> curated order, with fallback
+     *   initCuratedHero       — boots the existing slider once
+     */
+    heroCacheKey() {
+        const version = (window.MwriHeroCurated && window.MwriHeroCurated.CACHE_VERSION) || 1;
+        return `${HERO_CACHE_KEY}${version}`;
+    }
+
+    /**
+     * Shape check for hero slides (curated matches and cache alike): real id,
+     * a title, a poster, no duplicates, at most HERO_SLIDE_COUNT.
+     *
+     * Deliberately not cleanItems(): that one also runs isJunkItem(), whose
+     * keyword heuristic misfires on real films — The Matrix is dropped because its
+     * synopsis happens to contain «نرم افزار». Hand-picked titles only need the
+     * structural checks.
+     */
+    filterHeroSlides(items) {
+        if (!Array.isArray(items)) return [];
+        const seenIds = new Set();
+        const seenTitles = new Set();
+        const slides = [];
+        for (const item of items) {
+            if (!item || !item.id || !item.title) continue;
+            if (!item.image && !item.cover) continue;
+            const id = String(item.id);
+            const titleKey = String(item.title).trim().toLowerCase().replace(/[^a-z0-9\u0600-\u06FF]/g, '');
+            if (seenIds.has(id) || (titleKey && seenTitles.has(titleKey))) continue;
+            seenIds.add(id);
+            if (titleKey) seenTitles.add(titleKey);
+            slides.push(item);
+            if (slides.length >= HERO_SLIDE_COUNT) break;
+        }
+        return slides;
+    }
+
+    getCachedHeroSlides() {
+        try {
+            const raw = sessionStorage.getItem(this.heroCacheKey());
+            if (!raw) return null;
+            const cached = JSON.parse(raw);
+            if (!cached || !Array.isArray(cached.items)) return null;
+            if (!(Date.now() - (cached.timestamp || 0) < HERO_CACHE_TTL_MS)) return null;
+            // Re-validate: the cache may have been written by an older build.
+            const items = this.filterHeroSlides(cached.items);
+            return items.length > 0 ? items : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    storeHeroSlides(slides) {
+        try {
+            sessionStorage.setItem(this.heroCacheKey(), JSON.stringify({
+                timestamp: Date.now(),
+                items: slides
+            }));
+        } catch (e) {
+            // Storage disabled or over quota: the slider still works, it just
+            // re-resolves on the next view.
+        }
+    }
+
+    /**
+     * Resolves the curated hero list against the live catalog.
+     *
+     * Fetch budget for one resolution: four catalog pages, all of them cached for
+     * 30 minutes by js/api.js — `getTop250(0)`, `getTop250(1)` and the two
+     * HERO_EXTRA_SLICES genre pages. The newest page is *not* fetched here: it is
+     * the home feed's own row 0, and it is only read when the curated list resolves
+     * fewer than HERO_MIN_CURATED slides (an adequate curated list is never padded
+     * with newest releases).
+     *
+     * @param {Function} getFallback lazy resolver for the newest movies; only
+     *        called when the curated list yields fewer than HERO_MIN_CURATED slides
+     * @returns {Promise<Array>} hero slides in curated order (never duplicated)
+     */
+    async resolveCuratedHeroSlides(getFallback) {
+        const cached = this.getCachedHeroSlides();
+        if (cached) return cached;
+
+        let slides = [];
+        const curated = window.MwriHeroCurated;
+
+        if (curated && typeof curated.resolve === 'function' && window.cinemaApi) {
+            try {
+                const api = window.cinemaApi;
+                const requests = [
+                    api.getTop250(0, 30),
+                    api.getTop250(1, 30)
+                ].concat(HERO_EXTRA_SLICES.map(slice => api.getByGenre(slice.type, slice.genreId, slice.order, 0, 30)));
+                const pages = await Promise.all(requests);
+
+                const catalogItems = [];
+                for (const page of pages) {
+                    if (Array.isArray(page)) catalogItems.push(...page);
+                }
+                slides = this.filterHeroSlides(curated.resolve(catalogItems));
+            } catch (e) {
+                console.warn('Curated hero list could not be resolved:', e);
+                slides = [];
+            }
+        }
+
+        if (slides.length < HERO_MIN_CURATED && typeof getFallback === 'function') {
+            const fallbackItems = await Promise.resolve()
+                .then(getFallback)
+                .then(items => this.cleanItems(items || []))
+                .catch(() => []);
+            const seenIds = new Set(slides.map(item => String(item.id)));
+            for (const item of fallbackItems) {
+                if (slides.length >= HERO_SLIDE_COUNT) break;
+                if (seenIds.has(String(item.id))) continue;
+                seenIds.add(String(item.id));
+                slides.push(item);
+            }
+        }
+
+        if (slides.length > 0) this.storeHeroSlides(slides);
+        return slides;
+    }
+
+    /**
+     * Boots the hero slider from the curated list.
+     * Guarded: a re-render or a second call never replaces slides that are already
+     * on screen, and the slider is only initialised once.
+     */
+    async initCuratedHero(getFallback) {
+        if ((this.heroSlides && this.heroSlides.length > 0) || this.heroResolving) return;
+        this.heroResolving = true;
+        try {
+            const slides = await this.resolveCuratedHeroSlides(getFallback);
+            if (slides.length > 0 && (!this.heroSlides || this.heroSlides.length === 0)) {
+                this.initHeroSlider(slides);
+            }
+        } finally {
+            this.heroResolving = false;
+        }
+    }
+
     setHeroBanner(movie) {
         if (!movie) return;
         this.heroMovie = movie;
@@ -1690,7 +1856,7 @@ class CinemaApp {
         if (desc) desc.textContent = parsedHero.story ? (parsedHero.story.slice(0, 180) + (parsedHero.story.length > 180 ? '...' : '')) : 'تماشا و دانلود با بهترین کیفیت';
         if (imdb) imdb.textContent = movie.imdb ? parseFloat(movie.imdb).toFixed(1) : '8.5';
         if (year) year.textContent = movie.year || '2026';
-        if (type) type.textContent = movie.type === 'serie' ? 'سریال اختصاصی' : 'جدیدترین فیلم';
+        if (type) type.textContent = movie.type === 'serie' ? 'محبوب‌ترین سریال' : 'محبوب‌ترین‌ها';
     }
 
     /**

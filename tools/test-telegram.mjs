@@ -19,15 +19,20 @@
  *     is deterministic.
  *
  * Covered rules
- *   1. the photo chain prefers TMDB backdrop w1280,
- *   2. it falls back to TMDB poster w780 when the backdrop probe fails,
- *   3. it rejects `.webp`, non-image content types, 0-byte and >10 MB bodies and
+ *   1. the photo chain prefers the largest TMDB asset (backdrop `original`, then w1280),
+ *   2. it falls back to the TMDB poster (`original`, then w780) when no backdrop works,
+ *   3. a portrait layout prefers the poster,
+ *   4. a provider thumbnail (300–500 px `poster_thumb`) is only used when TMDB has no
+ *      asset at all, and that choice is logged as `photo_source=provider_thumb`,
+ *   5. `image.tmdb.org` is probed tolerantly (any `image/*`, with or without
+ *      `content-length`), while unknown hosts keep the strict gate,
+ *   6. it rejects `.webp`, non-image content types, 0-byte and >10 MB bodies and
  *      lazy-load/1×1 placeholders,
- *   4. every interpolated value is HTML-escaped (`&`, `<`, `>`),
- *   5. captions clamp to <= 1024 chars without cutting a tag (and re-close the tags),
- *   6. a Telegram 400 falls back to a text-only post (and then to plain text),
- *   7. a 429 waits exactly the advertised `retry_after`,
- *   8. the same movie slot never posts twice.
+ *   7. every interpolated value is HTML-escaped (`&`, `<`, `>`),
+ *   8. captions clamp to <= 1024 chars without cutting a tag (and re-close the tags),
+ *   9. a Telegram 400 falls back to a text-only post (and then to plain text),
+ *  10. a 429 waits exactly the advertised `retry_after`,
+ *  11. the same movie slot never posts twice.
  *
  * Run:  node tools/test-telegram.mjs      (exit code 1 when anything FAILs)
  */
@@ -375,7 +380,9 @@ function makeEnv(overrides = {}) {
 }
 
 const POSTER_URL = 'https://image.tmdb.org/t/p/w780/ps-test-01.jpg';
+const POSTER_ORIGINAL_URL = 'https://image.tmdb.org/t/p/original/ps-test-01.jpg';
 const BACKDROP_URL = 'https://image.tmdb.org/t/p/w1280/bd-test-01.jpg';
+const BACKDROP_ORIGINAL_URL = 'https://image.tmdb.org/t/p/original/bd-test-01.jpg';
 const PROVIDER_URL = 'https://upstream.test/uploads/cache/poster_thumb/t-thumb.jpg';
 
 const movieItem = {
@@ -401,22 +408,53 @@ const tmdbHit = [{
 /* 1–3. Photo resolution chain                                                */
 /* -------------------------------------------------------------------------- */
 
-async function testChainPrefersTmdbBackdrop() {
+async function testPrefersLargestTmdbAsset() {
     resetNetwork({ tmdbResults: tmdbHit });
-    net.image[BACKDROP_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 386653 };
-    net.image[POSTER_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 205298 };
+    // Real measured sizes: TMDB backdrop `original` 193–431 KB / 1475–3000 px wide,
+    // `w1280` 105–153 KB / 1280x720. Telegram re-encodes and caps the long edge at
+    // ~1280 px, so the original is the one that keeps the most detail.
+    net.image[BACKDROP_ORIGINAL_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 271826 };
+    net.image[BACKDROP_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 139689 };
+    net.image[POSTER_ORIGINAL_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 174241 };
     net.image[PROVIDER_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 20000 };
 
     const res = await resolveMoviePhoto(makeEnv(), movieItem, 'movie');
-    assertEqual(res.source, 'tmdb_backdrop_w1280', 'the cinematic backdrop must win');
-    assertEqual(res.url, BACKDROP_URL, 'backdrop URL');
+    assertEqual(res.source, 'tmdb_backdrop_original', 'the largest backdrop must win');
+    assertEqual(res.url, BACKDROP_ORIGINAL_URL, 'backdrop original URL');
     assertEqual(res.attempts.length, 1, 'the first accepted candidate ends the chain');
-    assertEqual(res.attempts[0].bytes, 386653, 'reported byte size');
+    assertEqual(res.attempts[0].bytes, 271826, 'reported byte size');
+    assertEqual(res.tmdbAsset, true, 'the result is flagged as a TMDB asset');
+    assertEqual(res.degraded, false, 'a TMDB asset is never degraded');
+    assert(!net.calls.some((c) => c.url === PROVIDER_URL), 'the provider thumbnail must not even be probed');
+}
+
+async function testW1280IsTheFallbackForTheOriginal() {
+    resetNetwork({ tmdbResults: tmdbHit });
+    net.image[BACKDROP_ORIGINAL_URL] = { status: 500 };
+    net.image[BACKDROP_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 139689 };
+
+    const res = await resolveMoviePhoto(makeEnv(), movieItem, 'movie');
+    assertEqual(res.source, 'tmdb_backdrop_w1280', 'w1280 must back up a failed original');
+    assertEqual(res.url, BACKDROP_URL, 'w1280 URL');
+    assertEqual(res.attempts[0].reason, 'http-500', 'the failed original is recorded first');
+}
+
+async function testPortraitLayoutPrefersThePoster() {
+    resetNetwork({ tmdbResults: tmdbHit });
+    net.image[BACKDROP_ORIGINAL_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 271826 };
+    net.image[POSTER_ORIGINAL_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 174241 };
+
+    const res = await resolveMoviePhoto(makeEnv(), movieItem, 'movie', { layout: 'portrait' });
+    assertEqual(res.source, 'tmdb_poster_original', 'a portrait post must take the poster');
+    assertEqual(res.url, POSTER_ORIGINAL_URL, 'poster original URL');
+    assertEqual(res.layout, 'portrait', 'the layout is reported back');
 }
 
 async function testFallsBackWhenProbeFails() {
     resetNetwork({ tmdbResults: tmdbHit });
+    net.image[BACKDROP_ORIGINAL_URL] = { status: 500 };
     net.image[BACKDROP_URL] = { status: 500 };
+    net.image[POSTER_ORIGINAL_URL] = { status: 500 };
     net.image[POSTER_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 205298 };
 
     const res = await resolveMoviePhoto(makeEnv(), movieItem, 'movie');
@@ -424,6 +462,29 @@ async function testFallsBackWhenProbeFails() {
     assertEqual(res.url, POSTER_URL, 'poster URL');
     assertEqual(res.attempts[0].ok, false, 'failed backdrop is recorded');
     assertEqual(res.attempts[0].reason, 'http-500', 'failure reason');
+    assertEqual(res.attempts.length, 4, 'every TMDB size is tried before the poster w780 wins');
+}
+
+async function testPosterOnlyTmdbNeverFallsToProvider() {
+    resetNetwork({
+        tmdbResults: [{
+            id: 9002,
+            title: 'Poster Only Movie',
+            release_date: '2001-05-01',
+            backdrop_path: null,
+            poster_path: '/ps-test-02.jpg',
+            vote_count: 900
+        }]
+    });
+    const posterOriginal = 'https://image.tmdb.org/t/p/original/ps-test-02.jpg';
+    net.image[posterOriginal] = { status: 200, contentType: 'image/jpeg', contentLength: 300000 };
+    net.image[PROVIDER_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 28000 };
+
+    const item = { ...movieItem, title: 'Poster Only Movie' };
+    const res = await resolveMoviePhoto(makeEnv(), item, 'movie');
+    assertEqual(res.source, 'tmdb_poster_original', 'a backdrop-less title must use its poster, not the provider');
+    assertEqual(res.url, posterOriginal, 'poster original URL');
+    assert(!net.calls.some((c) => c.url === PROVIDER_URL), 'the provider thumbnail must not be probed');
 }
 
 async function testHeadUnsupportedFallsBackToRangedGet() {
@@ -437,6 +498,110 @@ async function testHeadUnsupportedFallsBackToRangedGet() {
     assertEqual(res.url, url, 'a 405 on HEAD must be retried with a ranged GET');
     assertEqual(res.attempts[0].bytes, null, 'a 206 range does not report the object size');
     assert(net.calls.some((c) => c.method === 'GET'), 'the GET fallback must actually be issued');
+}
+
+/**
+ * The regression that mattered: TMDB sits behind BunnyCDN, and a CDN answer that a
+ * strict gate dislikes (no `content-length`, no `content-type`, an `image/avif`
+ * variant) used to demote every movie post to the 300–500 px provider thumbnail.
+ */
+async function testTmdbHostIsProbedTolerantly() {
+    resetNetwork();
+    const noMeta = 'https://image.tmdb.org/t/p/original/tolerant-no-meta.jpg';
+    const noLength = 'https://image.tmdb.org/t/p/w1280/tolerant-no-length.jpg';
+    const avif = 'https://image.tmdb.org/t/p/original/tolerant-avif.jpg';
+    const tinyButTrusted = 'https://image.tmdb.org/t/p/w300/tolerant-small.jpg';
+
+    net.image[noMeta] = { ALL: { status: 200 } };                                            // no type, no length
+    net.image[noLength] = { status: 200, contentType: 'image/jpeg' };                        // no content-length
+    net.image[avif] = { status: 200, contentType: 'image/avif' };                            // not JPEG/PNG
+    net.image[tinyButTrusted] = { status: 200, contentType: 'image/jpeg', contentLength: 400 }; // below the 1 KB rule
+
+    const res = await resolveBestPhoto([
+        { source: 'tmdb_backdrop_original', url: noMeta },
+        { source: 'tmdb_backdrop_w1280', url: noLength },
+        { source: 'tmdb_poster_original', url: avif },
+        { source: 'tmdb_poster_w780', url: tinyButTrusted }
+    ]);
+
+    assertEqual(res.url, noMeta, 'a 200 with no content-type and no length is accepted from image.tmdb.org');
+    assertEqual(res.attempts[0].ok, true, 'no rejection for the missing metadata');
+
+    // Each rule on its own, with a fresh probe cache.
+    resetPhotoProbeCache();
+    assertEqual((await resolveBestPhoto([{ source: 'x', url: noLength }])).url, noLength, 'missing content-length is accepted');
+    resetPhotoProbeCache();
+    assertEqual((await resolveBestPhoto([{ source: 'x', url: avif }])).url, avif, 'any image/* is accepted');
+    resetPhotoProbeCache();
+    assertEqual((await resolveBestPhoto([{ source: 'x', url: tinyButTrusted }])).url, tinyButTrusted, 'the 1 KB rule does not apply to TMDB');
+}
+
+async function testUnknownHostsKeepTheStrictRules() {
+    resetNetwork();
+    const avif = 'https://upstream.test/uploads/cache/poster_thumb/host-avif.jpg';
+    const noType = 'https://upstream.test/uploads/cache/poster_thumb/host-no-type.jpg';
+    net.image[avif] = { status: 200, contentType: 'image/avif', contentLength: 40000 };
+    net.image[noType] = { ALL: { status: 200 } };
+
+    const res = await resolveBestPhoto([
+        { source: 'provider_image', url: avif },
+        { source: 'provider_cover', url: noType }
+    ]);
+    assertEqual(res.url, null, 'an unknown host may not pass with a non-JPEG/PNG body');
+    assertEqual(res.attempts[0].reason, 'content-type:image/avif', 'only JPEG/PNG is accepted off TMDB');
+    assertEqual(res.attempts[1].reason, 'no-content-type', 'a body with no content type is refused off TMDB');
+}
+
+/**
+ * The "guaranteed" fallback: TMDB genuinely has nothing for this title (a provider-only
+ * release), so the thumbnail is still posted — but the decision is logged, so
+ * `wrangler tail` shows `photo_source=provider_thumb` instead of hiding it.
+ */
+async function testProviderThumbIsUsedAndLoggedWhenTmdbHasNothing() {
+    resetNetwork({ catalog: [movieItem], tmdbResults: [] });
+    net.image[PROVIDER_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 28000 };
+
+    const logs = [];
+    const realLog = console.log;
+    console.log = (...args) => { logs.push(args.join(' ')); };
+    let res;
+    try {
+        res = await sendCuratedItemToTelegram(makeEnv({ DB: makeDb() }), 'movie', null);
+    } finally {
+        console.log = realLog;
+    }
+
+    assertEqual(res.success, true, 'the post still goes out');
+    assertEqual(res.photo.source, 'provider_thumb', 'the provider thumbnail is tagged, not hidden');
+    const photoLine = logs.find((line) => line.includes('stage=photo'));
+    assert(!!photoLine, 'every dispatch must log its photo decision');
+    assert(photoLine.includes('photo_source=provider_thumb'), `log line must name the source (got: ${photoLine})`);
+    assert(photoLine.includes('tmdb_asset=no'), 'the log line records that TMDB had no asset');
+    assert(!photoLine.includes('photo_degraded=yes'), 'using the provider when TMDB has nothing is not "degraded"');
+
+    const sent = net.telegram.find((call) => call.method === 'sendPhoto');
+    assert(!!sent, 'sendPhoto was used');
+    assertEqual(sent.body.photo, PROVIDER_URL, 'the payload carries the provider URL');
+}
+
+async function testStrictTmdbNeverSendsAThumbnailOverATmdbAsset() {
+    resetNetwork({ tmdbResults: tmdbHit });
+    net.image[BACKDROP_ORIGINAL_URL] = { status: 500 };
+    net.image[BACKDROP_URL] = { status: 500 };
+    net.image[POSTER_ORIGINAL_URL] = { status: 500 };
+    net.image[POSTER_URL] = { status: 500 };
+    net.image[PROVIDER_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 28000 };
+
+    const strict = await resolveMoviePhoto(makeEnv(), movieItem, 'movie');
+    assertEqual(strict.url, null, 'strict mode posts text-only instead of a thumbnail');
+    assertEqual(strict.blockedSource, 'tmdb_asset_unusable', 'the reason is machine-readable');
+    assert(!net.calls.some((c) => c.url === PROVIDER_URL), 'the provider thumbnail is not even probed');
+
+    // Explicit opt-out: degraded, and visibly so.
+    resetPhotoProbeCache();
+    const relaxed = await resolveMoviePhoto(makeEnv(), movieItem, 'movie', { strictTmdbAsset: false });
+    assertEqual(relaxed.source, 'provider_thumb', 'the opt-out falls back to the provider');
+    assertEqual(relaxed.degraded, true, 'and flags the result as degraded');
 }
 
 async function testRejectsBadPhotoCandidates() {
@@ -667,6 +832,7 @@ async function testNeverPostsTwiceForTheSameSlot() {
 }
 
 async function testDryRunBuildsPayloadWithoutSending() {    resetNetwork({ catalog: [movieItem], tmdbResults: tmdbHit });
+    net.image[BACKDROP_ORIGINAL_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 271826 };
     net.image[BACKDROP_URL] = { status: 200, contentType: 'image/jpeg', contentLength: 386653 };
 
     const db = makeDb();
@@ -676,13 +842,16 @@ async function testDryRunBuildsPayloadWithoutSending() {    resetNetwork({ catal
     assertEqual(res.dryRun, true, 'dry run flag');
     assertEqual(res.method, 'sendPhoto', 'the payload method');
     assertEqual(res.payload.parse_mode, 'HTML', 'parse_mode is part of the payload');
-    assertEqual(res.payload.photo, BACKDROP_URL, 'the resolved photo is in the payload');
+    assertEqual(res.payload.photo, BACKDROP_ORIGINAL_URL, 'the resolved photo is the largest TMDB asset');
     assertEqual(res.payload.chat_id, '@Mwriflix', 'the channel is correct');
     assert(res.caption.length <= CAPTION_LIMIT, 'caption fits the limit');
     assertEqual(res.captionLength, res.payload.caption.length, 'captionLength matches the payload');
     assertEqual(net.telegram.length, 0, 'a dry run must not call Telegram at all');
     assertEqual(db.state.posts.length, 0, 'a dry run must not write telegram_posts');
     assert(res.photo.attempts.length >= 1, 'the resolution attempts are reported');
+    assertEqual(res.photo.bytes, 271826, 'the dry run reports the asset size the owner can verify');
+    assertEqual(res.photo.tmdbAsset, true, 'the dry run reports that a TMDB asset was used');
+    assertEqual(res.photo.degraded, false, 'and that nothing was degraded');
 }
 
 /* -------------------------------------------------------------------------- */
@@ -727,9 +896,16 @@ async function testNewsDryRunEndToEnd() {
 
 console.log('telegram pipeline harness\n');
 
-await test('1. photo chain: TMDB backdrop w1280 wins', testChainPrefersTmdbBackdrop);
-await test('2. photo chain: falls back to TMDB poster w780 when the backdrop probe fails', testFallsBackWhenProbeFails);
-await test('2b. photo chain: HEAD 405 is retried with a ranged GET', testHeadUnsupportedFallsBackToRangedGet);
+await test('1. photo chain: the largest TMDB asset wins (backdrop original)', testPrefersLargestTmdbAsset);
+await test('1b. photo chain: w1280 backs up an unavailable original', testW1280IsTheFallbackForTheOriginal);
+await test('1c. photo chain: a portrait layout prefers the poster', testPortraitLayoutPrefersThePoster);
+await test('2. photo chain: falls back to TMDB poster w780 when every backdrop probe fails', testFallsBackWhenProbeFails);
+await test('2b. photo chain: poster-only TMDB never falls back to the provider thumb', testPosterOnlyTmdbNeverFallsToProvider);
+await test('2c. photo chain: HEAD 405 is retried with a ranged GET', testHeadUnsupportedFallsBackToRangedGet);
+await test('2d. photo chain: image.tmdb.org is probed tolerantly (no type / no length / any image/*)', testTmdbHostIsProbedTolerantly);
+await test('2e. photo chain: unknown hosts keep the strict gate', testUnknownHostsKeepTheStrictRules);
+await test('2f. photo chain: provider thumb is used AND logged when TMDB has nothing', testProviderThumbIsUsedAndLoggedWhenTmdbHasNothing);
+await test('2g. photo chain: strict TMDB never sends a thumbnail over an existing TMDB asset', testStrictTmdbNeverSendsAThumbnailOverATmdbAsset);
 await test('3. photo chain: rejects .webp, non-image, 0 B, >10 MB and placeholders', testRejectsBadPhotoCandidates);
 await test('4. captions: every interpolated value is HTML-escaped', testEscapesInterpolatedValues);
 await test('5. captions: clamp to <=1024 chars without cutting tags', testClampsWithoutBreakingTags);

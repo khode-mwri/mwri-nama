@@ -46,6 +46,8 @@ const ALLOWED = [
   /^og-image\.(jpg|svg)$/,
   /^js\/(api|app|auth|comments|player|trailer)\.min\.js$/,
   /^js\/player-compat\.js$/,
+  /^js\/downloads\.js$/, // download-manager UI, loaded directly by index.html (ES5, no secrets)
+  /^js\/hero-curated\.js$/, // curated "most famous" hero list (titles only, no secrets)
   /^js\/free-access\.js$/, // temporary «رایگان تا ۳۰ دی» campaign (loaded by index.html, no secrets)
   /^terms\.html$/, // public terms-of-use page (static, no secrets)
   /^LICENSE$/, // the GPL text is intentionally public here as well
