@@ -171,6 +171,8 @@ npx wrangler secret put SMSIR_API_KEY       # پیامک OTP
 
 جزئیات بیشتر در [SECURITY.md](SECURITY.md).
 
+> **هدرهای لایهٔ استاتیک (کش + امنیت).** `wrangler.json` فقط `/`، `/index.html` و `/terms` را با `run_worker_first` به Worker می‌فرستد؛ بقیهٔ مسیرها را لایهٔ asset کلادفلر پاسخ می‌دهد، پس هدرهایی که Worker می‌نویسد هرگز به JS/CSS/فونت/تصویر نمی‌رسیدند و همه با `cache-control: public, max-age=0, must-revalidate` و بدون `X-Content-Type-Options`/HSTS سرو می‌شدند. فایل [`_headers`](_headers) در ریشهٔ همین ریپو دقیقاً همین شکاف را در همان لایه (بدون اجرای Worker) پر می‌کند: هدرهای امنیتی روی `/*`، و `Cache-Control` یک‌سالهٔ `immutable` برای `/js/*` و `*.css` (که `index.html` همه را با `?v=` لینک می‌دهد) و ۳۰ روز + `stale-while-revalidate` برای فونت و تصویر. گزینهٔ `run_worker_first: true` عمداً رد شد: هر بازدید صفحه ۱۵ asset دارد (۱ CSS + ۹ JS + ۲ فونت + ۲ تصویر) و با سقف ۱۰۰٬۰۰۰ درخواست روزانهٔ پلن رایگان، سایت در حدود **۶٬۲ هزار بازدید در روز** از کار می‌افتاد (و بعد از سقف، هر مسیر `run_worker_first` — حتی `/` — پاسخ ۴۲۹ می‌گیرد، نه سقوط به لایهٔ استاتیک)؛ درخواست asset در لایهٔ استاتیک رایگان و نامحدود است، اجرای Worker نیست. محدودیت صادقانه: `_headers` فقط مسیر را تطبیق می‌دهد و query را نمی‌بیند، پس نمی‌تواند `?v=` را از نبودش تشخیص دهد؛ چون `index.html` هر باندل را همیشه با `?v=` لینک می‌دهد این کار بی‌خطر است. بررسی پس از انتشار: `curl -sI 'https://mwri.app/js/app.min.js?v=8.3' | grep -iE 'cache-control|x-content-type-options'` باید `max-age=31536000, immutable` و `nosniff` بدهد.
+
 ## 🧪 تست و بررسی
 
 ```bash

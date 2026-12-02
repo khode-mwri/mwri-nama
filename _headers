@@ -1,0 +1,92 @@
+# ============================================================================
+# _headers — response headers for the STATIC-ASSET layer (Workers static assets)
+# ============================================================================
+# Cloudflare parses this file in the asset layer; it is never served itself.
+# It is the ONLY place that can set headers on JS/CSS/fonts/images, because
+# `wrangler.json` lists just `/`, `/index.html` and `/terms` in
+# `assets.run_worker_first`: every other path is answered by the asset layer
+# before `_worker.js` runs, so the Worker's own header code cannot see it.
+#
+# Why not `run_worker_first: true` instead: that would invoke the Worker for
+# every asset (about 15 requests per page view: 1 CSS + 9 JS + 2 fonts + 2
+# images, plus the HTML itself), and on the free plan (100k requests/day) the
+# site would stop answering at roughly 6.2k page views/day. Static-asset
+# requests are unmetered; Worker invocations are not, and over the limit every
+# `run_worker_first` path - `/` included - answers 429 instead of falling back
+# to the asset layer. This file keeps the fix on the unmetered layer. Full
+# reasoning + measurements: README, "مدل امنیتی".
+#
+# Two rules of this format matter here:
+#   * `! Cache-Control` detaches the default `public, max-age=0, must-revalidate`
+#     before the new value is set, so the two never get joined into one
+#     conflicting header (see the "Detach a header" section of the docs).
+#   * Blocks are additive, so a URL must be covered by exactly ONE Cache-Control
+#     block: `/js/*` covers every script, `/*.css` the stylesheet (no `/*.js`
+#     block on purpose - it would overlap `/js/*` and join two max-age values).
+# ============================================================================
+
+# --- Security headers on every static asset ---------------------------------
+# The Worker sets these for `/`, `/index.html` and `/terms` only. Assets had
+# none at all (no nosniff -> MIME sniffing, no HSTS). Same values as
+# src/utils/cors.js applySecurityHeaders(), so one policy, two layers.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+
+# --- Bundles loaded with ?v= (index.html references every one of them) ------
+# A deploy that changes a .js/.css file also bumps `?v=` in index.html, so the
+# URL itself changes: the browser copy can never be stale for a real visitor.
+# `_headers` matches paths only and cannot see the query string, so a direct
+# hit on the unversioned URL inherits the same one-year TTL - harmless for the
+# site (nothing links to it) and the whole point of the versioning scheme.
+/js/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+  Content-Type: text/javascript; charset=utf-8
+
+/*.css
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+  Content-Type: text/css; charset=utf-8
+
+# --- Fonts ------------------------------------------------------------------
+# 60 KB of woff2 that used to be revalidated on every page view. The two files
+# are named by family, not by hash: a font swap is a deliberate, rare change
+# that also warrants a purged cache, so 30 days + SWR instead of one year.
+/fonts/*
+  ! Cache-Control
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=86400
+
+# --- Images -----------------------------------------------------------------
+# logo-sm.jpg / enamad-logo.png are referenced WITHOUT `?v=`, so a rebrand has
+# no way to invalidate them. 30 days is the compromise: no revalidation on
+# every page view, and a replaced logo still reaches visitors within a month.
+/*.jpg
+  ! Cache-Control
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=86400
+
+/*.jpeg
+  ! Cache-Control
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=86400
+
+/*.png
+  ! Cache-Control
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=86400
+
+/*.webp
+  ! Cache-Control
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=86400
+
+/*.svg
+  ! Cache-Control
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=86400
+
+/*.ico
+  ! Cache-Control
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=86400
+
+/*.gif
+  ! Cache-Control
+  Cache-Control: public, max-age=2592000, stale-while-revalidate=86400

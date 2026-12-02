@@ -2,547 +2,1250 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
         <loc>https://mwri.app/</loc>
-        <lastmod>2026-09-08</lastmod>
-        <changefreq>hourly</changefreq>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>daily</changefreq>
         <priority>1.0</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?tab=movies</loc>
-        <lastmod>2026-09-08</lastmod>
-        <changefreq>daily</changefreq>
-        <priority>0.9</priority>
+        <loc>https://mwri.app/terms</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>yearly</changefreq>
+        <priority>0.3</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?tab=series</loc>
-        <lastmod>2026-09-08</lastmod>
-        <changefreq>daily</changefreq>
-        <priority>0.9</priority>
+        <loc>https://mwri.app/?m=5949&amp;title=The%20Shawshank%20Redemption&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=13787&amp;title=Spider-Man%20No%20Way%20Home&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3700&amp;title=The%20Godfather%3A%20Part%20II&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3488&amp;title=Joker&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=5014&amp;title=The%20Dark%20Knight&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=20391&amp;title=Spider%20Man%20Across%20the%20Spider%20Verse&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=10726&amp;title=Zack%20Snyders%20Justice%20League&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=8028&amp;title=Pulp%20Fiction&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3773&amp;title=Schindlers%20List&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=5596&amp;title=Inception&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=1103&amp;title=Casablanca&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=15079&amp;title=Everything%20Everywhere%20All%20at%20Once&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7234&amp;title=Goodfellas&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3816&amp;title=One%20Flew%20Over%20the%20Cuckoos%20Nest&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=1102&amp;title=City%20of%20God%202002&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=16028&amp;title=Top%20Gun%20Maverick&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=5681&amp;title=Life%20Is%20Beautiful&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=5129&amp;title=Se7en&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3869&amp;title=Spirited%20Away&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3699&amp;title=The%20Godfather&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=2515&amp;title=Your%20Name&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=1976&amp;title=coco%202017&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=1614&amp;title=saving%20private&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=1537&amp;title=Parasite&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=21876&amp;title=Oppenheimer&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=12693&amp;title=Pather%20Panchali&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=8544&amp;title=Cinema%20Paradiso&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7162&amp;title=Lawrence%20of%20Arabia&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7044&amp;title=The%20Dark%20Knight%20Rises&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=6508&amp;title=The%20Green%20Mile&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=6090&amp;title=Terminator%202%3A%20Judgment%20Day&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3775&amp;title=Grave%20of%20the%20Fireflies&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=9610&amp;title=High%20and%20Low&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=9447&amp;title=Red%20Beard&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7588&amp;title=Witness%20for%20the%20Prosecution&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7100&amp;title=Once%20Upon%20a%20Time%20in%20America&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=5697&amp;title=WALL%C2%B7E&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=4027&amp;title=Fight%20Club&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3896&amp;title=Princess%20Mononoke&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3756&amp;title=Dangal&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3675&amp;title=Forrest%20Gump&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3077&amp;title=Whiplash&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=1860&amp;title=spider%20man%20into%20the%20spider%20verse&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=1700&amp;title=they%20shall%20not%20grow%20old%202018&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=20513&amp;title=War%20and%20Peace&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=14853&amp;title=The%20Batman&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=14537&amp;title=Dersu%20Uzala&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=9589&amp;title=Bicycle%20Thieves&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=9517&amp;title=Ikiru&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=8366&amp;title=A%20Clockwork%20Orange&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7705&amp;title=Tokyo%20Story&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7655&amp;title=Reservoir%20Dogs&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7416&amp;title=Singin%20in%20the%20Rain&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7157&amp;title=Citizen%20Kane&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=6640&amp;title=Incendies&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=6592&amp;title=For%20a%20Few%20Dollars%20More&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=4655&amp;title=The%20Apartment&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3834&amp;title=Ford%20v%20Ferrari&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3561&amp;title=The%20Pianist&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3494&amp;title=The%20Hunt&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3157&amp;title=L%C3%A9on%3A%20The%20Professional&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=2985&amp;title=Heat&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=2709&amp;title=Interstellar&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=2626&amp;title=Avengers%20Infinity%20War&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=2419&amp;title=Green%20Book&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=1109&amp;title=Logan%202017&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=23199&amp;title=The%20Ascent&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=19849&amp;title=Guardians%20of%20the%20Galaxy%20Vol.%203&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=18878&amp;title=Temple%20Grandin&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=12893&amp;title=The%20Bandit%20-%20Eskiya&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=12578&amp;title=Judgment%20at%20Nuremberg&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=12569&amp;title=The%20Treasure%20of%20the%20Sierra%20Madre&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=12568&amp;title=Monty%20Python%20and%20the%20Holy%20Grail&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=9538&amp;title=Yojimbo&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=9354&amp;title=Casin0&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=9312&amp;title=To%20Kill%20a%20Mockingbird&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=8973&amp;title=The%20Gold%20Rush&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=8098&amp;title=Dial%20M%20for%20Murder&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7611&amp;title=Ran&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7178&amp;title=Stalker&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7131&amp;title=Wild%20Strawberries&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=7084&amp;title=My%20Neighbor%20Totoro&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=6842&amp;title=The%20Great%20Escape&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=6743&amp;title=Chinatown&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=6297&amp;title=Gone%20with%20the%20Wind&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=5213&amp;title=Indiana%20Jones%20and%20the%20Last%20Crusade&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=3897&amp;title=Howls%20Moving%20Castle&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36294&amp;title=The%20Man%20with%20the%20Bag&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36293&amp;title=Dushman&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36292&amp;title=Scrooge%20A%20Christmas%20Carol%20Horror&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36291&amp;title=In%20a%20Holidaze&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36287&amp;title=The%20Line&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36286&amp;title=Trust%20Me%20Im%20a%20Doctor&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36285&amp;title=Shackled&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36284&amp;title=Signs%20of%20Life&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36283&amp;title=Jinsei&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36282&amp;title=Daagi&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36281&amp;title=Love%20Go%20Go%20Go&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36280&amp;title=Gwangjang&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36277&amp;title=The%20Night%20Driver&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36275&amp;title=Fatherland&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36273&amp;title=Center%20Stage%20for%20Murder&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36272&amp;title=New%20Worlds%20Machine%20Uprising&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36271&amp;title=My%20Tomorrow%20Your%20Yesterday&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36270&amp;title=418&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36269&amp;title=A%20Proud%20Family%20Wizmas&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36268&amp;title=Whalefall&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36266&amp;title=Between%20Love%20and%20Hate&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36265&amp;title=Vibe&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36264&amp;title=Parivarik%20ManuRanjan&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36262&amp;title=Greatest%20Cartoons%20of%20the%20Golden%20Era%20Vol%204&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36261&amp;title=Black%20Panther%20SWAT%20Team&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36260&amp;title=Echoes%20from%20the%20Midnight%20Mansion&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36259&amp;title=Learning%20You&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36258&amp;title=Three%20Too%20Many&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36257&amp;title=The%20Child&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36256&amp;title=Vindhu%20Bhojanam&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36255&amp;title=Tyson%20Fury&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
+    </url>
+    <url>
+        <loc>https://mwri.app/?m=36254&amp;title=White%20Snail&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
+        <changefreq>weekly</changefreq>
+        <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?tab=genres</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36253&amp;title=Hexed%20%28%20%D9%86%D8%B3%D8%AE%D9%87%20%D9%BE%D8%B1%D8%AF%D9%87%20%D8%A7%DB%8C%20%29&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34736&amp;title=Tales%20from%20the%20Magic%20Garden&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36252&amp;title=Anbil%20Avan&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34735&amp;title=One%20Night%20Only&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36251&amp;title=The%20Scout&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34734&amp;title=Sheep%20in%20the%20Box&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36250&amp;title=Barbara%20Forever&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34733&amp;title=G.D.N&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36249&amp;title=Midori&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34731&amp;title=%D9%86%D8%B3%D8%AE%D9%87%20%D8%AC%D8%AF%DB%8C%D8%AF%20%D9%85%D9%84%D9%88%D8%AF%DB%8C%20%D8%A8%D8%A7%DA%A9%D8%B3&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36247&amp;title=Clayface%20%28%20%D9%86%D8%B3%D8%AE%D9%87%20%D9%84%D9%88%20%D8%B1%D9%81%D8%AA%D9%87%20%29&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34730&amp;title=%D9%86%D8%B3%D8%AE%D9%87%20%D8%AC%D8%AF%DB%8C%D8%AF%20%D9%87%D9%88%D8%B1%D8%AA%D9%88%D9%86&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36244&amp;title=Ghosts%20The%20Possession%20of%20Button%20House&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34728&amp;title=Virginia%20Woolfs%20Night%20%26%20Day&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36216&amp;title=7%20Dogs&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34727&amp;title=At%20the%20Place%20of%20Ghosts&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36215&amp;title=Dead%20Season&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34726&amp;title=Lucky%20Star&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36214&amp;title=Heads%20or%20Tails&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34725&amp;title=Onslaught&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36212&amp;title=The%20Swallowed&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34724&amp;title=Sathi%20Leelavathi&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36211&amp;title=The%20Hunchback%20Soul%20of%20Paris&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34723&amp;title=Hollywood%20Hells&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36209&amp;title=Unbearable%20Christmas&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34722&amp;title=Weasel&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36208&amp;title=Um%20Tio%20Quase%20Perfeito&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34721&amp;title=Like%20the%20First%20Time&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36207&amp;title=Focker%20In%20Law%20%28%20%D9%86%D8%B3%D8%AE%D9%87%20%D9%BE%D8%B1%D8%AF%D9%87%20%D8%A7%DB%8C%20%29&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34719&amp;title=Moana&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36206&amp;title=The%20Night%20of%20the%20Three%20Fires&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34715&amp;title=Contamination&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36205&amp;title=Dulhaniya%20Le%20Aaeegi&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34714&amp;title=Mata&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36202&amp;title=Sidelined%203%20End%20Game&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34713&amp;title=Fight%20Against%20Evil%202&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36201&amp;title=The%20Slightest%20Touch&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34712&amp;title=Fight%20Against%20Evil&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36197&amp;title=The%20Whiskey%20Bandit&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34711&amp;title=The%20Love%20Stories%20of%20Liv%20S&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36196&amp;title=Street%20Fighter&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34710&amp;title=Efes%20in%20Sirri&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36195&amp;title=Make%20a%20Bow%20and%20Kiss&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34709&amp;title=Unmadham&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36194&amp;title=Fleak&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34708&amp;title=Splash%20City&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36193&amp;title=Drones&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34707&amp;title=Smoke%20Signals&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36192&amp;title=Mitti%20de%20Putt&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34706&amp;title=Come%20with%20Me&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36190&amp;title=Hongwu%20Emperor&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34705&amp;title=Parasomnia&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=36189&amp;title=Cloud%20Girl&amp;type=movie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34704&amp;title=Dark%20Hollow&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=16508&amp;title=Frozen%20Planet%20II&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34703&amp;title=Buddy%20Goes%20West&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=13467&amp;title=Arcane%20League%20of%20Legends&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34702&amp;title=Jimpa&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=11675&amp;title=Planet%20Earth%20II&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34701&amp;title=Doraemon%20Nobita%20and%20the%20New%20Castle%20of%20the%20Undersea%20Devil&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=2050&amp;title=Band%20Of%20Brothers&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34732&amp;title=Evlilik%20Guzeldir&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=1670&amp;title=Breaking%20Bad&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34718&amp;title=A%20Tale%20of%20Two%20Cities&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=1049&amp;title=Chernobyl&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34698&amp;title=Mercan%20Kosk&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=1039&amp;title=Game%20Of%20Thrones&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34697&amp;title=In%20My%20Prime&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=11672&amp;title=Planet%20Earth&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34667&amp;title=Ousama%20ni%20Sasagu%20Kusuriyubi&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=10256&amp;title=Scam%201992%3A%20The%20Harshad%20Mehta%20Story&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34666&amp;title=The%20Chalet&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=4512&amp;title=Blue%20Planet%20II&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34662&amp;title=My%20AI%20Partner%20Strange%20Love&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=5385&amp;title=Cosmos%3A%20A%20Spacetime%20Odyssey&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34649&amp;title=Ali%20Klay&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=2561&amp;title=Seven%20Worlds%20One%20Planet&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34648&amp;title=The%20Truth&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=13912&amp;title=The%20World%20at%20War&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34647&amp;title=Heart%20Signal&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=11764&amp;title=Kota%20Factory&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34638&amp;title=Tuzlu%20Kahve&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=6687&amp;title=Yeh%20Meri%20Family&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34615&amp;title=Immortal%20Emperors%20Urban%20Life&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=6098&amp;title=The%20Sopranos&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34613&amp;title=Star%20Wars%20collection&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=1553&amp;title=Sherlock&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34610&amp;title=Blossom%20through%20the%20Cloud&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=21988&amp;title=The%20Chosen&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34582&amp;title=The%20Hardacres&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=19518&amp;title=The%20Vietnam%20War&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34581&amp;title=Four%20Hands%20Two%20Sonatas&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=16046&amp;title=The%20Rehearsal&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34580&amp;title=Eclipse%20in%20the%20Lost%20City&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=10811&amp;title=The%20Last%20Dance&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34562&amp;title=Mousetrap&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=6992&amp;title=Human%20Planet&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34544&amp;title=Jane%20by%20Design&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=2326&amp;title=Dynasties&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34541&amp;title=The%20Awake&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=17697&amp;title=Dekalog&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34539&amp;title=Fightland&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=17425&amp;title=Firefly&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34528&amp;title=The%20Early%20Spring&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=14865&amp;title=One%20Piece&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34516&amp;title=Lion&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=12039&amp;title=Clarksons%20Farm&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34514&amp;title=Remnants%20of%20Gold&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=11727&amp;title=Batman%20The%20Animated%20Series&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34511&amp;title=Sacred%20Lies&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=7080&amp;title=Frozen%20Planet&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34507&amp;title=Gameoverse&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=4850&amp;title=Death%20Note&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34505&amp;title=Take%20a%20Hike&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=4815&amp;title=Apocalypse%20The%20Second%20World%20War&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34496&amp;title=Treasure%20%26%20Dirt&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=4511&amp;title=The%20Blue%20Planet&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34487&amp;title=Street%20World%20Fighter%20Directors%20War&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=9534&amp;title=The%20Queens%20Gambit&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34464&amp;title=Praise%20Petey&amp;type=serie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=9412&amp;title=The%20Office&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34693&amp;title=The%20Girl%20in%20the%20River&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=6833&amp;title=When%20They%20See%20Us&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34685&amp;title=Bisons&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=2928&amp;title=Friends&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34683&amp;title=Solomamma&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=1266&amp;title=The%20Marvelous%20Mrs.%20Maisel&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34663&amp;title=Safehouse&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=638&amp;title=Stranger%20Things&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34659&amp;title=The%20Brink%20of%20War&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=34056&amp;title=Blackadder%20Goes%20Forth&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34656&amp;title=Because%20of%20Cupid&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=27014&amp;title=The%20Pitt&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34644&amp;title=Much%20About%20Love&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=25652&amp;title=Its%20Always%20Sunny%20in%20Philadelphia&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34641&amp;title=Yunan&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=23749&amp;title=X%20Men%2097&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34639&amp;title=Kara%20Bela&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=15999&amp;title=Dragon%20Ball%20Z&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34623&amp;title=Shera&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=13830&amp;title=1883&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34617&amp;title=To%20Catch%20a%20Thief&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=13486&amp;title=Pride%20and%20Prejudice&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34599&amp;title=Assassination%20Classroom%20the%20Movie%20Our%20Time&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=12739&amp;title=Steins%20Gate&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34593&amp;title=Cup%20of%20Snow&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=10105&amp;title=Seinfeld&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34588&amp;title=Amrum&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=4792&amp;title=One%20Punch%20Man&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34552&amp;title=Straight%20Circle&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=4488&amp;title=Attack%20on%20Titan&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34530&amp;title=Hukumet%20Kadin&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=2291&amp;title=Better%20Call%20Saul&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34529&amp;title=Yu%20Gi%20Oh%20The%20Dark%20Side%20of%20Dimensions&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=1275&amp;title=Umbre&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34525&amp;title=The%20Poet%20And%20The%20Spy&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=142&amp;title=Peaky%20Blinders&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34520&amp;title=Leaving%20North%20Korea&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=25616&amp;title=South%20Park&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34497&amp;title=Lackadaisy&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=16979&amp;title=The%20Return%20of%20Sherlock%20Holmes&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34491&amp;title=Sunshine%20Womens%20Choir&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=15760&amp;title=The%20Shield&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34489&amp;title=Bharat%20Bhhagya%20Viddhaata&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=15736&amp;title=Monster&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34488&amp;title=Detective%20Chen&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=14432&amp;title=Severance&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34480&amp;title=Boonie%20Bears%20Future%20Reborn&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=14107&amp;title=The%20Adventures%20of%20Sherlock%20Holmes&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34473&amp;title=My%20Grandfather%20Charles%20Manson&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=13423&amp;title=Arrested%20Development&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
     <url>
-        <loc>https://mwri.app/?m=34439&amp;title=Bear%20Claw%20Camp&amp;type=movie</loc>
-        <lastmod>2026-09-08</lastmod>
+        <loc>https://mwri.app/?m=12868&amp;title=Oz&amp;type=serie</loc>
+        <lastmod>2026-12-03</lastmod>
         <changefreq>weekly</changefreq>
         <priority>0.8</priority>
     </url>
-  <url>
-    <loc>https://mwri.app/terms</loc>
-    <changefreq>yearly</changefreq>
-    <priority>0.3</priority>
-  </url>
 </urlset>

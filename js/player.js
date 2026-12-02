@@ -1549,6 +1549,13 @@ class MXPlayer {
 
         const src = this.currentSource || '';
         const isAndroid = /android/i.test(navigator.userAgent);
+        // The «download another quality» action belongs to the Android app: the
+        // native DownloadManagerActivity (app/native-bridge/download.js injects
+        // window.MwriNative) is the only download manager there is. On the plain web
+        // the button is not rendered at all — the «⬇️ دانلود مستقیم فایل» link right
+        // above it sends the source URL straight to the browser, as before.
+        const nativeDownload = window.MwriNative && window.MwriNative.download;
+        const canOpenNativeManager = !!(nativeDownload && typeof nativeDownload.openManager === 'function');
         const attr = this.escapeAttr;
         const mxIntent = attr(`intent:${src}#Intent;package=com.mxtech.videoplayer.ad;type=video/*;end`);
         const vlcUri = attr(`vlc://${src}`);
@@ -1571,9 +1578,10 @@ class MXPlayer {
                 <a href="${attr(src)}" id="mx-error-download-btn" class="btn-secondary" target="_blank" rel="noopener noreferrer" style="font-size: 0.85rem; padding: 0.5rem 1rem; display: inline-flex; align-items: center; gap: 0.4rem;">
                     <span>⬇️</span> دانلود مستقیم فایل
                 </a>
+                ${canOpenNativeManager ? `
                 <button id="mx-error-dl-more-btn" type="button" class="btn-secondary" style="font-size: 0.85rem; padding: 0.5rem 1rem;">
                     ⬇️ دانلود با کیفیت دیگر
-                </button>
+                </button>` : ''}
                 <button id="mx-error-copy-btn" type="button" class="btn-secondary" style="font-size: 0.85rem; padding: 0.5rem 1rem;">
                     📋 کپی لینک استریم
                 </button>
@@ -1585,15 +1593,20 @@ class MXPlayer {
             document.getElementById('mx-error-copy-btn')?.addEventListener('click', () => {
                 this.copyText(src, 'لینک استریم با موفقیت کپی شد!', 'کپی لینک ممکن نشد؛ لینک را دستی از دکمهٔ «دانلود مستقیم» بردارید.');
             });
-            // Opens the site-wide download manager (js/downloads.js) for the movie or
-            // episode currently loaded, so every quality is one tap away when the
-            // browser cannot play the file at all.
+            // App only (see canOpenNativeManager above): hands over to the native
+            // DownloadManagerActivity, which lists every quality of the title on
+            // screen. There is no web download manager any more.
             document.getElementById('mx-error-dl-more-btn')?.addEventListener('click', () => {
-                const manager = window.mwriDownloads;
-                if (manager && typeof manager.openForPlayer === 'function') {
-                    manager.openForPlayer();
-                } else {
-                    window.app?.showToast('مدیریت دانلود در دسترس نیست.');
+                const download = window.MwriNative && window.MwriNative.download;
+                if (!download || typeof download.openManager !== 'function') {
+                    window.app?.showToast('مدیریت دانلود فقط در اپلیکیشن اندروید در دسترس است.');
+                    return;
+                }
+                try {
+                    const pending = download.openManager();
+                    if (pending && typeof pending.catch === 'function') pending.catch(() => {});
+                } catch (e) {
+                    window.app?.showToast('باز کردن مدیریت دانلود ممکن نشد.');
                 }
             });
             document.getElementById('mx-error-close-btn')?.addEventListener('click', () => {

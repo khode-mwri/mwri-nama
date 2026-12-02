@@ -52,10 +52,9 @@ const DIRS = ['js', 'fonts'];
 
 // Inside js/, only ship the minified bundles used by index.html, plus the
 // unminified patches loaded directly by index.html (player-compat.js, the
-// download manager downloads.js, the temporary «رایگان تا ۳۰ دی» campaign file
-// free-access.js and the curated hero list hero-curated.js — index.html loads it
-// before app.min.js).
-const JS_KEEP = /(\.min\.js|^player-compat\.js|^downloads\.js|^free-access\.js|^hero-curated\.js)$/;
+// temporary «رایگان تا ۳۰ دی» campaign file free-access.js and the curated hero
+// list hero-curated.js — index.html loads it before app.min.js).
+const JS_KEEP = /(\.min\.js|^player-compat\.js|^free-access\.js|^hero-curated\.js)$/;
 
 // Files that must never be shipped even if present.
 const NEVER = [/\.map$/, /\.ts$/, /^_worker\.js$/, /\.sql$/];

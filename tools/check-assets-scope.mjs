@@ -46,11 +46,16 @@ const ALLOWED = [
   /^og-image\.(jpg|svg)$/,
   /^js\/(api|app|auth|comments|player|trailer)\.min\.js$/,
   /^js\/player-compat\.js$/,
-  /^js\/downloads\.js$/, // download-manager UI, loaded directly by index.html (ES5, no secrets)
   /^js\/hero-curated\.js$/, // curated "most famous" hero list (titles only, no secrets)
   /^js\/free-access\.js$/, // temporary «رایگان تا ۳۰ دی» campaign (loaded by index.html, no secrets)
   /^terms\.html$/, // public terms-of-use page (static, no secrets)
   /^LICENSE$/, // the GPL text is intentionally public here as well
+  // Asset-layer configuration, not a servable file: Workers parse `_headers`
+  // and apply it to static-asset responses instead of uploading it as a route
+  // (https://developers.cloudflare.com/workers/static-assets/headers/). It has
+  // to sit in the published root all the same, exactly like `.assetsignore`,
+  // because that root is the only directory wrangler uploads.
+  /^_headers$/,
   /^fonts\/[A-Za-z0-9._-]+\.woff2$/
 ];
 

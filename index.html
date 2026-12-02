@@ -96,7 +96,7 @@
     <link rel="preload" as="image" href="logo-sm.jpg" fetchpriority="high">
 
     <!-- CSS (Minified with Cache Busting) -->
-    <link rel="stylesheet" href="style.min.css?v=8.3">
+    <link rel="stylesheet" href="style.min.css?v=8.4">
 </head>
 
 <body>
@@ -409,18 +409,6 @@
                         </h2>
                         <div id="modal-sources-container" class="sources-list">
                             <!-- Sources or Season accordions will appear here -->
-                        </div>
-                        <!-- Download manager entry points (js/downloads.js) -->
-                        <div class="mwri-dl-toolbar" id="mwri-dl-toolbar">
-                            <button type="button" class="mwri-dl-tool-btn" id="mwri-dl-open-btn">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
-                                <span>مدیریت دانلودها</span>
-                            </button>
-                            <button type="button" class="mwri-dl-tool-btn" id="mwri-dl-history-btn">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6a7 7 0 1 1 7 7 6.98 6.98 0 0 1-4.95-2.05l-1.42 1.42A8.98 8.98 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>
-                                <span>تاریخچه دانلود</span>
-                                <span class="mwri-dl-count" id="mwri-dl-count" hidden></span>
-                            </button>
                         </div>
                     </div>
 
@@ -1462,9 +1450,6 @@
                     </div>
 
                     <div class="mx-right-controls">
-                        <button class="mx-icon-btn" id="mx-dl-btn" title="دانلود این عنوان" aria-label="دانلود این عنوان">
-                            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
-                        </button>
                         <button class="mx-icon-btn" id="mx-rotate-btn" title="چرخش افقی / عمودی (حالت سینمایی)">
                             <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
                                 <path d="M16.48 2.52c3.27 1.55 5.61 4.72 5.97 8.48h1.5C23.44 4.84 18.29 0 12 0l-.66.03 3.81 3.81 1.33-1.32zM7.52 21.48C4.25 19.93 1.91 16.76 1.55 13H.05C.56 19.16 5.71 24 12 24l.66-.03-3.81-3.81-1.33 1.32zM17 1H7c-1.1 0-2 .9-2 2v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-2-2-2zm0 18H7V5h10v14z"/>
@@ -1479,38 +1464,16 @@
         </div>
     </div>
 
-    <!-- Download Manager — every quality of the title on screen, plus history (js/downloads.js) -->
-    <div class="modal-backdrop mwri-dl-backdrop" id="mwri-dl-modal" role="dialog" aria-modal="true" aria-labelledby="mwri-dl-modal-title" aria-hidden="true">
-        <div class="modal-card mwri-dl-card">
-            <div class="mwri-dl-header">
-                <div class="mwri-dl-header-text">
-                    <h3 class="mwri-dl-title" id="mwri-dl-modal-title">مدیریت دانلود موری‌فلیکس</h3>
-                    <p class="mwri-dl-subtitle" id="mwri-dl-subtitle">همهٔ کیفیت‌های دانلود این عنوان</p>
-                </div>
-                <button type="button" class="mwri-dl-close-btn" id="mwri-dl-close-btn" aria-label="بستن پنجرهٔ دانلود">✕</button>
-            </div>
-            <p class="mwri-dl-native-note" id="mwri-dl-native-note" hidden></p>
-            <input type="search" class="mwri-dl-search" id="mwri-dl-search" placeholder="جست‌وجو در کیفیت‌ها و قسمت‌ها…" aria-label="جست‌وجو در فهرست دانلود" hidden>
-            <div class="mwri-dl-list" id="mwri-dl-list"></div>
-            <div class="mwri-dl-history-head">
-                <span class="mwri-dl-history-label">تاریخچهٔ دانلودهای شما <span class="mwri-dl-count" id="mwri-dl-count-inline" hidden></span></span>
-                <button type="button" class="mwri-dl-clear" id="mwri-dl-clear">پاک کردن تاریخچه</button>
-            </div>
-            <div class="mwri-dl-history" id="mwri-dl-history"></div>
-        </div>
-    </div>
-
     <!-- Scripts (Minified & Cache-Busted for Ultra-Fast Parsing) -->
-    <script src="js/api.min.js?v=8.3" defer></script>
-    <script src="js/auth.min.js?v=8.3" defer></script>
-    <script src="js/trailer.min.js?v=8.3" defer></script>
-    <script src="js/player.min.js?v=8.3" defer></script>
-    <script src="js/comments.min.js?v=8.3" defer></script>
-    <script src="js/hero-curated.js?v=8.3" defer></script>
-    <script src="js/app.min.js?v=8.3" defer></script>
-    <script src="js/player-compat.js?v=8.3" defer></script>
-    <script src="js/free-access.js?v=8.3" defer></script>
-    <script src="js/downloads.js?v=8.3" defer></script>
+    <script src="js/api.min.js?v=8.4" defer></script>
+    <script src="js/auth.min.js?v=8.4" defer></script>
+    <script src="js/trailer.min.js?v=8.4" defer></script>
+    <script src="js/player.min.js?v=8.4" defer></script>
+    <script src="js/comments.min.js?v=8.4" defer></script>
+    <script src="js/hero-curated.js?v=8.4" defer></script>
+    <script src="js/app.min.js?v=8.4" defer></script>
+    <script src="js/player-compat.js?v=8.4" defer></script>
+    <script src="js/free-access.js?v=8.4" defer></script>
 </body>
 
 </html>
