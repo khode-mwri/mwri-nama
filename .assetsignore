@@ -45,5 +45,7 @@ js/comments.js
 js/player.js
 js/trailer.js
 
+style.css
+
 # js/player-compat.js is intentionally NOT excluded: index.html loads it
 # directly (it contains no secrets).

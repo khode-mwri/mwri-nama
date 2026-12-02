@@ -6,7 +6,11 @@
   "assets": {
     "directory": ".",
     "binding": "ASSETS",
-    "run_worker_first": ["/", "/index.html"]
+    "run_worker_first": [
+      "/",
+      "/index.html",
+      "/terms"
+    ]
   },
   "d1_databases": [
     {
@@ -19,6 +23,8 @@
     "enabled": true
   },
   "triggers": {
-    "crons": ["*/10 * * * *"]
+    "crons": [
+      "*/10 * * * *"
+    ]
   }
 }
