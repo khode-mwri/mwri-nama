@@ -47,7 +47,9 @@ import app.mwri.flix.secure.MwriSecurePlugin;
  * <p>Plugins must be registered BEFORE super.onCreate(), because BridgeActivity builds the plugin
  * registry during its own onCreate().
  *
- * <p>The app loads the real origin ({@code https://mwri.app}) instead of a local copy of the site:
+ * <p>The app loads the interface bundled inside the APK ({@code https://localhost}) instead of the live
+ * site, so a site outage cannot take the app down. The remote mirrors remain only as a last-resort
+ * rescue in the fallback chain:
  * Capacitor's WebViewLocalServer answers every extensionless path with index.html, which swallowed
  * the site's own /api/* fetches. Since the page now comes from the network instead of
  * assets/public/index.html, the bridge shims cannot be injected by an HTML script tag any more -
@@ -62,7 +64,7 @@ import app.mwri.flix.secure.MwriSecurePlugin;
  * black screen and the app never recovered. The shell now runs a three-step fallback chain:
  *
  * <pre>
- *   https://mwri.app  ->  https://www.mwri.app  ->  https://mwri-nama.mmdproiran.workers.dev
+ *   https://localhost (bundled)  ->  https://mwri.app  ->  https://www.mwri.app  ->  ...workers.dev
  *                                         (1.5 s between attempts, then a local offline page)
  * </pre>
  *
@@ -111,8 +113,13 @@ public class MainActivity extends BridgeActivity {
      */
     private static final String UA_APP_TOKEN = "MwriFlixApp/";
 
-    /** Primary origin first, then the mirrors; the order is the fallback order. */
+    /**
+     * The bundled shell first: Capacitor serves {@code www/} from the APK at this origin, so the
+     * app's first paint never needs the network. The remote mirrors stay as a last-resort rescue
+     * if the bundled load is ever broken (a corrupted install), not as a dependency.
+     */
     private static final String[] FALLBACK_URLS = {
+        "https://localhost",
         "https://mwri.app",
         "https://www.mwri.app",
         "https://mwri-nama.mmdproiran.workers.dev"
@@ -125,11 +132,10 @@ public class MainActivity extends BridgeActivity {
     private static final String JS_INTERFACE_NAME = "MwriShell";
 
     /**
-     * Base URL for the offline page. It is the primary site origin so that Capacitor's own
-     * document-start runtime (and therefore the SplashScreen plugin call) still applies to the
-     * data document. The page itself is local, no network request is made for it.
+     * Base URL for the offline page. It is the bundled shell origin so that the page needs no
+     * network at all and Capacitor's document-start runtime still applies to the data document.
      */
-    private static final String ERROR_PAGE_BASE_URL = "https://mwri.app/";
+    private static final String ERROR_PAGE_BASE_URL = "https://localhost/";
 
     /** Delay between a failed origin and the next one (and before the offline page). */
     private static final long RETRY_DELAY_MS = 1500L;
@@ -179,8 +185,8 @@ public class MainActivity extends BridgeActivity {
             + "\u06a9\u0646\u06cc\u062f \u0648 \u062f\u0648\u0628\u0627\u0631\u0647 "
             + "\u062a\u0644\u0627\u0634 \u06a9\u0646\u06cc\u062f.</p>"
             + "<button onclick=\"try{if(window.MwriShell&&typeof MwriShell.retry==='function')"
-            + "{MwriShell.retry()}else{location.assign('https://mwri.app')}}"
-            + "catch(e){location.assign('https://mwri.app')}\">"
+            + "{MwriShell.retry()}else{location.assign('https://localhost/')}}"
+            + "catch(e){location.assign('https://localhost/')}\">"
             + "\u062a\u0644\u0627\u0634 \u062f\u0648\u0628\u0627\u0631\u0647</button>"
             + "</main></body></html>";
 
