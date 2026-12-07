@@ -10,7 +10,8 @@
  * repackaged APK is signed with a different key, so the SHA-256 of its signing
  * certificate differs from ours. `MwriClient.getAttestation()` (Kotlin-free
  * Java, `app/android/.../client/`) reports that fingerprint, and this shim puts
- * it on every same-origin API call:
+ * it on every API call the shell makes — same-origin when the page is served by
+ * the site, and cross-origin when the page is served from the APK:
  *
  *     X-Mwri-App: <signatureSha256>.<versionName>
  *
@@ -27,9 +28,12 @@
  *    its first /api call;
  *  - nothing at all happens on the website: no `window.Capacitor` ⇒ return, so
  *    `fetch` stays byte-for-byte the original function;
- *  - the header is added ONLY to same-origin `http(s)` requests whose path is
- *    `/api` or `/api/...`. Cross-origin requests, media, fonts, static files
- *    and every third-party URL are untouched;
+ *  - the header is added ONLY to `http(s)` (or the WebView's own non-http
+ *    scheme) requests whose path is `/api` or `/api/...` AND whose origin is
+ *    either the page's own origin or the API host the shell talks to
+ *    (`window.MWRI_CONFIG.siteBase` / `appApiBase` / `apiBase`, default
+ *    https://mwri.app). Media, fonts, static files and every third-party URL
+ *    are untouched;
  *  - the header is added ONLY when the plugin reports a well-formed signature;
  *    a missing plugin, a thrown call, a timed-out call or a null value mean the
  *    request goes out exactly as the site wrote it (the server stays fail-open,
@@ -51,7 +55,16 @@
   'use strict';
 
   var HEADER_NAME = 'X-Mwri-App';
+  /**
+   * Query carrier for the same claim. A `<video src="/api/stream?...">` request
+   * cannot set a header, and inside the standalone APK it is cross-origin
+   * (`Referer: https://localhost/`, no `Origin`), so the Worker would refuse it
+   * without one. Appended to media URLs only; GET/HEAD only on the server side.
+   */
+  var ATTESTATION_QUERY = 'mwri-app';
   var API_PATH_PREFIX = '/api';
+  /** Last-resort API host when the page did not load js/config.js. */
+  var DEFAULT_API_BASE = 'https://mwri.app';
   /**
    * How long a request may wait for the attestation round-trip before it is
    * sent without the header. A WebView <-> Capacitor bridge call is normally a
@@ -221,18 +234,72 @@
     return null;
   }
 
-  /** True only for same-origin http(s) `/api` and `/api/...` targets. */
-  function isSameOriginApiRequest(input) {
+  /**
+   * The API host the shell talks to, as an origin. Read from the shell's config
+   * (`js/config.js` defines `window.MWRI_CONFIG`), so the URL set lives in one
+   * place; the literal is only the last resort for a page that loads this shim
+   * without the config file. Returns '' when nothing usable is available, which
+   * makes the API-host branch below simply not match.
+   */
+  function configuredApiOrigin() {
+    try {
+      var cfg = window.MWRI_CONFIG;
+      if (cfg && typeof cfg === 'object') {
+        var raw = cfg.siteBase || cfg.appApiBase || cfg.apiBase || '';
+        if (typeof raw === 'string' && raw.trim()) {
+          var base = window.location && window.location.href ? window.location.href : undefined;
+          return new URL(raw.trim(), base).origin;
+        }
+      }
+    } catch (e) {
+      /* fall through to the documented default */
+    }
+    try {
+      return new URL(DEFAULT_API_BASE).origin;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /** True for the path shape `/api` or `/api/...` — never `/apix`, never `/x/api`. */
+  function isApiPathName(path) {
+    if (typeof path !== 'string' || path.length === 0) return false;
+    return path === API_PATH_PREFIX || path.indexOf(API_PATH_PREFIX + '/') === 0;
+  }
+
+  /**
+   * True only for the `/api/*` requests the shell must attest.
+   *
+   * Two origins qualify:
+   *  1. the page's own origin — the app used to load https://mwri.app, and a
+   *     `web` build of Capacitor still does, so that case must keep working;
+   *  2. the configured API host — this is the standalone-APK case: the page is
+   *     served from the bundle (`https://localhost`) and js/config.js rewrites
+   *     every `/api/*` path to https://mwri.app, which makes the request
+   *     cross-origin. Without this branch the attestation header would never be
+   *     sent and the Worker's guard would refuse the app.
+   *
+   * Everything else (media on a third-party CDN, fonts, static files, an
+   * unrelated `https://evil.example/api/x`) is left byte-for-byte alone.
+   */
+  function isAttestedApiRequest(input) {
     var raw = urlOf(input);
     if (!raw) return false;
     try {
       var base = window.location && window.location.href ? window.location.href : undefined;
       var resolved = new URL(raw, base);
+      if (!isApiPathName(resolved.pathname || '')) return false;
+
+      var pageOrigin = window.location && window.location.origin ? window.location.origin : '';
+      // (1) Same origin. Checked before the protocol test because a Capacitor
+      // build on another platform serves the page from a non-http scheme, and
+      // those calls are still "the shell talking to itself".
+      if (pageOrigin && resolved.origin === pageOrigin) return true;
+
+      // (2) The configured API host, http(s) only.
       if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') return false;
-      var origin = window.location && window.location.origin ? window.location.origin : resolved.origin;
-      if (resolved.origin !== origin) return false;
-      var path = resolved.pathname || '';
-      return path === API_PATH_PREFIX || path.indexOf(API_PATH_PREFIX + '/') === 0;
+      var apiOrigin = configuredApiOrigin();
+      return !!apiOrigin && resolved.origin === apiOrigin;
     } catch (e) {
       return false;
     }
@@ -290,6 +357,92 @@
   }
 
   // -------------------------------------------------------------------------------------------
+  // Media element patch: the same claim as a query parameter
+  // -------------------------------------------------------------------------------------------
+
+  /**
+   * `value` with `mwri-app=<digest>` appended, when it is an `/api/*` URL that
+   * belongs to the shell (the page's own origin or the API host). Anything else
+   * — a CDN video, a poster, a blob: URL — is returned untouched.
+   */
+  function withAttestationQuery(value, header) {
+    try {
+      if (typeof value !== 'string' || !value) return value;
+      if (value.indexOf(ATTESTATION_QUERY + '=') !== -1) return value;
+      var base = window.location && window.location.href ? window.location.href : undefined;
+      var resolved = new URL(value, base);
+      if (!isApiPathName(resolved.pathname || '')) return value;
+
+      var pageOrigin = window.location && window.location.origin ? window.location.origin : '';
+      var apiOrigin = configuredApiOrigin();
+      var ownsUrl = (pageOrigin && resolved.origin === pageOrigin)
+        || (apiOrigin && resolved.origin === apiOrigin);
+      if (!ownsUrl) return value;
+
+      var separator = value.indexOf('?') === -1 ? '?' : '&';
+      return value + separator + ATTESTATION_QUERY + '=' + encodeURIComponent(header);
+    } catch (e) {
+      return value;
+    }
+  }
+
+  /**
+   * Patch `HTMLMediaElement.src` and `setAttribute('src', ...)` so that
+   * `/api/stream?...` (and any other `/api/*` media URL) carries the claim.
+   *
+   * Ordering note: `js/config.js` patches the same setter to make the path
+   * absolute. Which wrapper is outer depends on script order, and both orders
+   * work: the inner one resolves the URL (relative -> https://mwri.app) and the
+   * outer one appends the parameter to whichever form it receives.
+   *
+   * Synchronous by design. The value is warmed once at document start
+   * (`start()` calls headerForRequest()), so by the time a user presses play it
+   * is always cached; a request that somehow precedes it goes out without the
+   * claim — the same fail-quiet behaviour as the fetch patch.
+   */
+  function installMediaPatch() {
+    var proto = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
+    if (!proto) return;
+
+    try {
+      var descriptor = Object.getOwnPropertyDescriptor(proto, 'src');
+      if (descriptor && typeof descriptor.get === 'function' && typeof descriptor.set === 'function') {
+        Object.defineProperty(proto, 'src', {
+          configurable: true,
+          enumerable: descriptor.enumerable,
+          get: function () {
+            return descriptor.get.call(this);
+          },
+          set: function (value) {
+            var next = (typeof cachedHeader === 'string' && cachedHeader)
+              ? withAttestationQuery(value, cachedHeader)
+              : value;
+            return descriptor.set.call(this, next);
+          }
+        });
+      }
+    } catch (e) {
+      logFailure('media src patch', e);
+    }
+
+    try {
+      var setAttribute = proto.setAttribute;
+      if (typeof setAttribute === 'function') {
+        proto.setAttribute = function (name, value) {
+          var attribute = String(name || '').toLowerCase();
+          var next = value;
+          if (attribute === 'src' && typeof cachedHeader === 'string' && cachedHeader) {
+            next = withAttestationQuery(value, cachedHeader);
+          }
+          return setAttribute.call(this, name, next);
+        };
+      }
+    } catch (e) {
+      logFailure('media setAttribute patch', e);
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
   // The fetch patch
   // -------------------------------------------------------------------------------------------
 
@@ -299,7 +452,7 @@
 
     window.fetch = function fetch(input, init) {
       var args = Array.prototype.slice.call(arguments);
-      if (!isSameOriginApiRequest(input)) {
+      if (!isAttestedApiRequest(input)) {
         // Not an API call: forward every argument, exactly as the caller wrote it.
         return nativeFetch.apply(window, args);
       }
@@ -322,6 +475,9 @@
     };
 
     MwriNative.client.installed = true;
+
+    // The media element cannot send headers: same claim, query transport.
+    installMediaPatch();
   }
 
   // -------------------------------------------------------------------------------------------

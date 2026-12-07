@@ -3,13 +3,14 @@
   "appName": "MwriFlix",
   "webDir": "www",
   "server": {
-    "url": "https://mwri.app",
     "allowNavigation": [
       "mwri.app",
       "*.mwri.app",
       "mwri-nama.mmdproiran.workers.dev"
     ],
-    "cleartext": false
+    "cleartext": false,
+    "androidScheme": "https",
+    "hostname": "localhost"
   },
   "android": {
     "webContentsDebuggingEnabled": false,

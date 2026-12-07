@@ -33,6 +33,9 @@ const repoRoot = path.resolve(here, '..');
 
 /** Files that are allowed to be public. Anything else is a failure. */
 const ALLOWED = [
+  /^js\/config\.js$/, // runtime config + the app transport shim (no secrets)
+  /^js\/posters\.js$/, // TMDB poster upgrader (no secrets)
+
   /^index\.html$/,
   /^style(\.min)?\.css$/,
   /^manifest\.json$/,
@@ -46,6 +49,7 @@ const ALLOWED = [
   /^og-image\.(jpg|svg)$/,
   /^js\/(api|app|auth|comments|player|trailer)\.min\.js$/,
   /^js\/player-compat\.js$/,
+  /^js\/posters\.js$/, // catalogue->TMDB poster upgrade (loaded raw by index.html, no secrets)
   /^js\/hero-curated\.js$/, // curated "most famous" hero list (titles only, no secrets)
   /^js\/free-access\.js$/, // temporary «رایگان تا ۳۰ دی» campaign (loaded by index.html, no secrets)
   /^terms\.html$/, // public terms-of-use page (static, no secrets)

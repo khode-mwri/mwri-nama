@@ -54,7 +54,7 @@ const DIRS = ['js', 'fonts'];
 // unminified patches loaded directly by index.html (player-compat.js, the
 // temporary «رایگان تا ۳۰ دی» campaign file free-access.js and the curated hero
 // list hero-curated.js — index.html loads it before app.min.js).
-const JS_KEEP = /(\.min\.js|^player-compat\.js|^free-access\.js|^hero-curated\.js)$/;
+const JS_KEEP = /(^(config|posters)\.js$|\.min\.js|^player-compat\.js|^free-access\.js|^hero-curated\.js)$/;
 
 // Files that must never be shipped even if present.
 const NEVER = [/\.map$/, /\.ts$/, /^_worker\.js$/, /\.sql$/];
