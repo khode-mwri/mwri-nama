@@ -1562,6 +1562,11 @@ class MXPlayer {
         const defaultIntent = attr(`intent:${src}#Intent;action=android.intent.action.VIEW;type=video/*;end`);
 
         const actionWrap = document.getElementById('mx-error-actions-wrap');
+        const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const isDesktop = !isAndroid && !isIOS;
+        // VLC for iOS registers this scheme; on desktop the .m3u download below is
+        // the reliable route because no URL scheme is guaranteed to be installed.
+        const vlcIOS = attr('vlc-x-callback://x-callback-url/stream?url=' + encodeURIComponent(src));
         if (actionWrap) {
             actionWrap.innerHTML = `
                 ${isAndroid ? `
@@ -1572,9 +1577,23 @@ class MXPlayer {
                         <span>📱</span> پخش با پلیر گوشی
                     </a>
                 ` : ''}
+                ${isIOS ? `
+                    <a href="${vlcIOS}" class="btn-primary" style="font-size: 0.85rem; padding: 0.5rem 1rem; display: inline-flex; align-items: center; gap: 0.4rem; background: #e05d00;">
+                        <span>🔶</span> پخش در VLC
+                    </a>
+                ` : ''}
+                ${isDesktop ? `
+                    <button id="mx-error-playlist-btn" type="button" class="btn-primary" style="font-size: 0.85rem; padding: 0.5rem 1rem; background: #e05d00;">
+                        <span>📺</span> پخش در پلیر خارجی
+                    </button>
+                ` : ''}
+                <a href="${attr(src)}" id="mx-error-open-btn" class="btn-primary" target="_blank" rel="noopener noreferrer" style="font-size: 0.85rem; padding: 0.5rem 1rem; display: inline-flex; align-items: center; gap: 0.4rem; background: #1f6feb;">
+                    <span>🌐</span> باز کردن لینک
+                </a>
+                ${isAndroid ? `
                 <a href="${vlcUri}" class="btn-primary" style="font-size: 0.85rem; padding: 0.5rem 1rem; display: inline-flex; align-items: center; gap: 0.4rem; background: #e05d00;">
                     <span>🔶</span> پخش در VLC Player
-                </a>
+                </a>` : ''}
                 <a href="${attr(src)}" id="mx-error-download-btn" class="btn-secondary" target="_blank" rel="noopener noreferrer" style="font-size: 0.85rem; padding: 0.5rem 1rem; display: inline-flex; align-items: center; gap: 0.4rem;">
                     <span>⬇️</span> دانلود مستقیم فایل
                 </a>
@@ -1588,7 +1607,37 @@ class MXPlayer {
                 <button id="mx-error-close-btn" type="button" class="btn-secondary" style="font-size: 0.85rem; padding: 0.5rem 0.8rem;">
                     بستن
                 </button>
+                <p style="width:100%; margin:0.35rem 0 0; font-size:0.72rem; line-height:1.7; color:#9aa4b2;">
+                    این فایل را پلیر خارجی با اینترنت خودت باز می‌کند؛ اگر پلیر نداری
+                    <a href="https://www.videolan.org/vlc/" target="_blank" rel="noopener noreferrer" style="color:#58a6ff;">VLC</a>
+                    را نصب کن (ویندوز، مک، آیفون، اندروید).
+                </p>
             `;
+
+            // Desktop: a playlist file is the only handoff that works without a URL
+            // scheme being installed. Built locally, so it costs the Worker nothing.
+            document.getElementById('mx-error-playlist-btn')?.addEventListener('click', () => {
+                try {
+                    const title = (this.currentMovie && (this.currentMovie.title || this.currentMovie.persian_title)) || 'MwriFlix';
+                    const safe = String(title).replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60) || 'MwriFlix';
+                    const playlist = '#EXTM3U\n#EXTINF:-1,' + safe + '\n' + src + '\n';
+                    const blob = new Blob([playlist], { type: 'audio/x-mpegurl' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = safe + '.m3u';
+                    document.body.appendChild(a);
+                    a.click();
+                    setTimeout(() => {
+                        URL.revokeObjectURL(url);
+                        if (a.parentNode) a.parentNode.removeChild(a);
+                    }, 30000);
+                    window.app?.showToast?.('فایل پلی‌لیست دانلود شد؛ با VLC بازش کن.');
+                } catch (e) {
+                    window.app?.showToast?.('ساخت پلی‌لیست ممکن نشد؛ از «کپی لینک» استفاده کن.');
+                }
+            });
+
 
             document.getElementById('mx-error-copy-btn')?.addEventListener('click', () => {
                 this.copyText(src, 'لینک استریم با موفقیت کپی شد!', 'کپی لینک ممکن نشد؛ لینک را دستی از دکمهٔ «دانلود مستقیم» بردارید.');
