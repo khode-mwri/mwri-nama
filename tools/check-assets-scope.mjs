@@ -34,6 +34,7 @@ const repoRoot = path.resolve(here, '..');
 /** Files that are allowed to be public. Anything else is a failure. */
 const ALLOWED = [
   /^js\/config\.js$/, // runtime config + the app transport shim (no secrets)
+  /^js\/back-button\.js$/, // hardware back handler (app only) // runtime config + the app transport shim (no secrets)
   /^js\/posters\.js$/, // TMDB poster upgrader (no secrets)
 
   /^index\.html$/,

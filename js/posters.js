@@ -146,7 +146,7 @@
         if (CATALOGUE_HOST_PATTERN.test(host)) return true;
         // Anything that is not already TMDB artwork or a placeholder is a
         // candidate; the id lookup below is what actually decides.
-        return !/^(image\.tmdb\.org|placehold\.co)$/i.test(host);
+        return !/^(image\.tmdb\.org)$/i.test(host);
     }
 
     /** Route a TMDB URL through the same edge image proxy the site uses. */
@@ -161,7 +161,7 @@
         } catch (e) {}
         // Fallback: TMDB is blocked inside Iran, so proxy it ourselves.
         if (/^https?:\/\/image\.tmdb\.org\//i.test(url)) {
-            return '/api/img?url=' + encodeURIComponent(url);
+            return (window.mwriApi ? window.mwriApi('/api/img') : '/api/img') + '?url=' + encodeURIComponent(url);
         }
         return url;
     }

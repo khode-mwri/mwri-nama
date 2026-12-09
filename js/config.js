@@ -89,7 +89,9 @@
         }
     } catch (e) { /* keep the original fetch */ }
 
-    // 2) <video src="/api/stream..."> and friends
+    // 2) <video src="/api/stream..."> and <img src="/api/img...">
+    //    A relative API path is wrong in the app (the page origin is https://localhost),
+    //    and leaving it there is what made every poster show a broken image.
     try {
         var proto = window.HTMLMediaElement && window.HTMLMediaElement.prototype;
         var descriptor = proto && Object.getOwnPropertyDescriptor(proto, 'src');
@@ -107,7 +109,61 @@
         }
     } catch (e) { /* keep the original setter */ }
 
-    // 3) XMLHttpRequest (older code paths)
+    try {
+        var imgProto = window.HTMLImageElement && window.HTMLImageElement.prototype;
+        var imgDescriptor = imgProto && Object.getOwnPropertyDescriptor(imgProto, 'src');
+        if (imgDescriptor && typeof imgDescriptor.set === 'function' && typeof imgDescriptor.get === 'function') {
+            Object.defineProperty(imgProto, 'src', {
+                configurable: true,
+                enumerable: imgDescriptor.enumerable,
+                get: function () {
+                    return imgDescriptor.get.call(this);
+                },
+                set: function (value) {
+                    imgDescriptor.set.call(this, resolve(value));
+                }
+            });
+        }
+    } catch (e) { /* keep the original setter */ }
+
+    // 3) setAttribute('src', …) bypasses the property setter above.
+    try {
+        var setAttribute = window.Element && window.Element.prototype && window.Element.prototype.setAttribute;
+        if (typeof setAttribute === 'function') {
+            window.Element.prototype.setAttribute = function (name, value) {
+                if (typeof name === 'string' && name.toLowerCase() === 'src') {
+                    return setAttribute.call(this, name, resolve(value));
+                }
+                return setAttribute.call(this, name, value);
+            };
+        }
+    } catch (e) { /* keep the original method */ }
+
+    // 4) inline background-image styles (the hero slider, card shells)
+    try {
+        var styleProto = window.CSSStyleDeclaration && window.CSSStyleDeclaration.prototype;
+        var bgDescriptor = styleProto && Object.getOwnPropertyDescriptor(styleProto, 'backgroundImage');
+        if (bgDescriptor && typeof bgDescriptor.set === 'function') {
+            Object.defineProperty(styleProto, 'backgroundImage', {
+                configurable: true,
+                enumerable: bgDescriptor.enumerable,
+                get: function () {
+                    return bgDescriptor.get.call(this);
+                },
+                set: function (value) {
+                    // url("/api/img?...") inside a cssText string
+                    var rewritten = typeof value === 'string'
+                        ? value.replace(/url\((['"]?)(\/api\/[^'")]+)\1\)/g, function (all, quote, path) {
+                            return 'url(' + quote + resolve(path) + quote + ')';
+                        })
+                        : value;
+                    bgDescriptor.set.call(this, rewritten);
+                }
+            });
+        }
+    } catch (e) { /* keep the original setter */ }
+
+    // 5) XMLHttpRequest (older code paths)
     try {
         var open = window.XMLHttpRequest && window.XMLHttpRequest.prototype && window.XMLHttpRequest.prototype.open;
         if (typeof open === 'function') {
