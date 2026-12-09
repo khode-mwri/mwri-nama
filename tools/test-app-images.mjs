@@ -46,7 +46,7 @@ const API = 'https://mwri.app';
 const PROVIDER = 'https://server-hi-speed-iran.info/uploads/cache';
 const PROVIDER_POSTER = `${PROVIDER}/poster_thumb/uploads/jpg/aa1.jpg`;
 const PROVIDER_COVER = `${PROVIDER}/cover_thumb/uploads/jpg/aa1c.jpg`;
-const TMDB_BACKDROP = 'https://image.tmdb.org/t/p/w1280/8ZTVqvKDQ8emSGUEMjsS4yHAwrp.jpg';
+const TMDB_BACKDROP = 'https://image.tmdb.org/t/p/w1280/mwriFixturePosterPath0001.jpg';
 
 /* ===========================================================================
  * Assertion kit

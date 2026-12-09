@@ -558,12 +558,64 @@
     'box-shadow:0 6px 18px rgba(0,0,0,0.38)',
     '-webkit-backdrop-filter:blur(8px)',
     'backdrop-filter:blur(8px)',
+    'transition:opacity 120ms ease',
+    'opacity:1',
     '-webkit-tap-highlight-color:transparent',
     'user-select:none',
     '-webkit-user-select:none'
   ].join(';');
 
   var launcherInstalled = false;
+
+/**
+ * A fixed pill always floats above content, which is wrong on a detail page (it
+ * covered the genre chips in the owner's screenshot) and pointless while a modal or
+ * the player is open. Visibility follows the route: only the feed shows it.
+ */
+var launcherObserver = null;
+function syncLauncherVisibility() {
+    var node = null;
+    try {
+        node = document.getElementById(LAUNCHER_ID);
+    } catch (error) {
+        node = null;
+    }
+    if (!node) return;
+    var hidden = false;
+    try {
+        // detail view, any open modal, the player, or a body-level flag the site sets
+        hidden = !!document.querySelector(
+            '#movie-details-view:not([hidden]), .movie-page-content .movie-page-hero, body.modal-open, .modal-backdrop.active, #video-player-modal.active, #video-player-modal.show'
+        );
+    } catch (error) {
+        hidden = false;
+    }
+    node.style.opacity = hidden ? '0' : '1';
+    node.style.pointerEvents = hidden ? 'none' : 'auto';
+    node.setAttribute('aria-hidden', hidden ? 'true' : 'false');
+}
+
+/** Re-evaluate on route changes without polling the whole DOM. */
+function watchLauncherVisibility() {
+    if (launcherObserver) return;
+    try {
+        launcherObserver = new MutationObserver(syncLauncherVisibility);
+        launcherObserver.observe(document.body, {
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class', 'hidden', 'style']
+        });
+    } catch (error) {
+        launcherObserver = null;
+    }
+    try {
+        window.addEventListener('popstate', syncLauncherVisibility);
+        window.addEventListener('hashchange', syncLauncherVisibility);
+    } catch (error) {
+        /* older WebView */
+    }
+    syncLauncherVisibility();
+}
   /** Set when the site (or a future downloads page) asks for the button to go. */
   var launcherRemovedBySite = false;
 
@@ -611,6 +663,7 @@
     }
     if (existing) {
       launcherInstalled = true;
+        watchLauncherVisibility();
       return true;
     }
 
