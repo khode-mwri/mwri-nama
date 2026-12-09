@@ -36,13 +36,19 @@
 
     // The real overlays, in stacking order (topmost last). Each is shown by adding
     // `.show`; the ids come from index.html, so they are stable.
+    // The SPA marks every overlay with `.active` (app.js uses classList.add('active')
+    // for the player, trailer, auth, profile, subscription and admin modals) and sets
+    // `body.modal-open` while any of them is up. `.show` is kept for the sheets that
+    // still use it. Matching only `.show` meant back never closed anything.
     var OVERLAY_SELECTORS = [
-        '#admin-modal.show',
-        '#subscription-modal.show',
-        '#profile-modal.show',
-        '#auth-modal.show',
-        '#trailer-modal.show',
+        '#admin-modal.active',
+        '#subscription-modal.active',
+        '#profile-modal.active',
+        '#auth-modal.active',
+        '#trailer-modal.active',
         '#mx-sub-sheet.show',
+        '#mx-sub-sheet.active',
+        '#video-player-modal.active',
         '#video-player-modal.show'
     ];
 
@@ -57,7 +63,8 @@
                 if (btn) {
                     btn.click();
                 } else {
-                    el.classList.remove('show');
+                    el.classList.remove('active', 'show');
+                    document.body.classList.remove('modal-open');
                 }
                 return true;
             } catch (e) {

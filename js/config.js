@@ -67,6 +67,121 @@
         return resolve(path);
     };
 
+    /* -----------------------------------------------------------------------
+     * Images: the one transport an <img> cannot use, and what to do about it
+     *
+     * Measured against the deployed Worker (2026-12-09):
+     *
+     *   GET /api/img?url=…   Referer: https://mwri.app/      -> 200 image/jpeg
+     *   GET /api/img?url=…   Origin:  https://localhost      -> 403
+     *        {"error":"این نسخه از برنامه معتبر نیست…"}
+     *   GET /api/img?url=… ×45 from one IP                   -> 34 × 200, then 429
+     *        (RATE_LIMIT_CONFIG['tmdb-backdrop'] = 30/min, shared by the hero,
+     *         the detail backdrop and every poster upgrade)
+     *
+     * So an image request made by the APK has two ways to die: it is judged as
+     * the app origin (which needs the `X-Mwri-App` attestation header that an
+     * `<img src>` or a CSS `background-image` physically cannot carry), and the
+     * 30/min budget is spent long before a home screen has painted. The
+     * native bridge only attaches the header to `fetch()`.
+     *
+     * Capacitor's WebViewLocalServer makes the bundled case worse: at the app
+     * origin an extensionless path is answered with index.html, so `/api/img?…`
+     * never even leaves the WebView — it comes back as an HTML document that
+     * fails to decode.
+     *
+     * `mwriImage.load()` therefore fetches the bytes through the attested
+     * `fetch()` (which this file rewrites to the API origin) and hands back a
+     * `blob:` URL the <img>/CSS can display. In a browser it resolves to the
+     * input unchanged, so the website keeps hot-linking the proxy exactly as
+     * before. Callers must treat '' as "no bitmap" and keep their fallback —
+     * that is what stops a failed image from becoming a torn-image icon.
+     * --------------------------------------------------------------------- */
+
+    /** Above this many cached bitmaps, the oldest blob: URLs are revoked. */
+    var IMAGE_CACHE_MAX = 60;
+
+    /**
+     * `/api/img?…` and `https://mwri.app/api/img?…` both mean "the Worker has to
+     * fetch these bytes". Returns the relative form (the one the fetch wrappers
+     * know how to route and attest) or ''.
+     */
+    function apiImagePath(value) {
+        if (isApiPath(value)) return value;
+        if (typeof value === 'string' && value.indexOf(API_BASE + '/api/') === 0) {
+            return value.slice(API_BASE.length);
+        }
+        return '';
+    }
+
+    var imageCache = Object.create(null);
+    var imageCacheKeys = [];
+    var canBlob = isNative && typeof window.URL === 'function' &&
+        typeof window.URL.createObjectURL === 'function' &&
+        typeof window.Blob === 'function';
+
+    function rememberImage(key, promise) {
+        imageCache[key] = promise;
+        imageCacheKeys.push(key);
+        while (imageCacheKeys.length > IMAGE_CACHE_MAX) {
+            var evicted = imageCacheKeys.shift();
+            var dropped = imageCache[evicted];
+            delete imageCache[evicted];
+            try {
+                if (dropped && typeof dropped.then === 'function') {
+                    dropped.then(function (blobUrl) {
+                        if (blobUrl) window.URL.revokeObjectURL(blobUrl);
+                    }, function () {});
+                }
+            } catch (e) { /* a failed revoke is harmless */ }
+        }
+    }
+
+    window.mwriImage = {
+        isNative: isNative,
+
+        /** Absolute API URL for an image path; unchanged in a browser. */
+        url: function (path) {
+            return resolve(path);
+        },
+
+        /**
+         * Displayable URL for an image. A provider-host bitmap is reachable
+         * directly and is returned as-is; a proxied `/api/img?…` target is
+         * fetched through the attested `fetch()` and resolves to a `blob:` URL.
+         * Never rejects: a failure resolves to '' so the caller can fall back
+         * instead of painting a broken image.
+         */
+        load: function (src) {
+            if (!src || typeof src !== 'string') return Promise.resolve('');
+            var path = apiImagePath(src);
+            if (!canBlob || !path) return Promise.resolve(src);
+
+            var cached = imageCache[src];
+            if (cached) return cached;
+
+            var task = window
+                .fetch(path, { credentials: 'omit' })
+                .then(function (response) {
+                    if (!response || !response.ok) throw new Error('image: ' + (response && response.status));
+                    return response.blob();
+                })
+                .then(function (blob) {
+                    return window.URL.createObjectURL(blob);
+                })
+                .catch(function () {
+                    // Drop the memoised failure so a later slide may retry.
+                    delete imageCache[src];
+                    var at = imageCacheKeys.indexOf(src);
+                    if (at !== -1) imageCacheKeys.splice(at, 1);
+                    return '';
+                });
+
+            rememberImage(src, task);
+            return task;
+        }
+    };
+
     if (!isNative) return;
 
     // 1) fetch

@@ -38,7 +38,15 @@ class CommentsManager {
         this.renderCommentForm(this.currentMovieId);
 
         try {
-            const res = await fetch(`/api/comments?movie_id=${encodeURIComponent(this.currentMovieId)}`);
+            // time-boxed: a blocked request must resolve the spinner instead of hanging it
+        const controller = new AbortController();
+        const timer = setTimeout(() => { try { controller.abort('timeout'); } catch (e) {} }, 8000);
+        let res;
+        try {
+            res = await fetch(`/api/comments?movie_id=${encodeURIComponent(this.currentMovieId)}`, { signal: controller.signal });
+        } finally {
+            clearTimeout(timer);
+        }
             const data = await res.json();
 
             if (res.ok && data.success) {
@@ -50,7 +58,7 @@ class CommentsManager {
         } catch (err) {
             console.warn('Failed to load comments from D1:', err);
             if (scoreEl) scoreEl.textContent = '-';
-            if (countEl) countEl.textContent = '(0 نظر ثبت شده)';
+            if (countEl) countEl.textContent = '(دریافت نظرات ناموفق بود)';
             if (feedEl) feedEl.innerHTML = '<div style="text-align: center; color: var(--text-secondary); padding: 1.5rem;">اولین نفری باشید که دیدگاه و امتیاز خود را ثبت می‌کند!</div>';
         }
     }

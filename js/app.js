@@ -121,29 +121,124 @@ class CinemaApp {
     }
 
     /**
-     * Proxies image URLs through Cloudflare Edge Image Proxy for 100% reliable global delivery on foreign IPs & VPNs
-     */
-    /**
      * Routes external images through the edge proxy.
      *
      * Why: TMDB (`image.tmdb.org`) is filtered inside Iran, so a raw TMDB URL
      * leaves the hero slider with a black background while every poster still
      * loads. Anything the /api/img allow-list accepts must be proxied, not just
      * the content provider's host.
+     *
+     * Inside the app two extra rules apply (measured against the deployed
+     * Worker, 2026-12-09 — see the long comment in js/config.js):
+     *
+     *   - the result is made ABSOLUTE (`https://mwri.app/api/img?…`). The app's
+     *     page origin is `https://localhost`, so a bare `/api/img?…` string only
+     *     works while a prototype patch happens to catch it. That patch does not
+     *     cover URLs parsed out of innerHTML (every card) and is not guaranteed
+     *     to exist for `style.backgroundImage` on every WebView.
+     *   - the provider's own host is used DIRECTLY. It answers 200 from Iran
+     *     without any attestation, while `/api/img` from the app origin is 403 /
+     *     index.html for anything that is not a `fetch()`. Proxying it only cost
+     *     a broken image plus one rate-limited request.
      */
     getProxiedImageUrl(url) {
         if (!url || typeof url !== 'string') return 'data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22300%22%20height%3D%22450%22%20viewBox%3D%220%200%20300%20450%22%3E%3Crect%20width%3D%22300%22%20height%3D%22450%22%20fill%3D%22%23141724%22%2F%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%232b3245%22%20stroke-width%3D%226%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%22105%22%20y%3D%22150%22%20width%3D%2290%22%20height%3D%2290%22%20rx%3D%2212%22%2F%3E%3Cpath%20d%3D%22M105%20180h90M105%20210h90M135%20150v90M165%20150v90%22%2F%3E%3C%2Fg%3E%3Ctext%20x%3D%22150%22%20y%3D%22300%22%20text-anchor%3D%22middle%22%20fill%3D%22%233d465c%22%20font-family%3D%22sans-serif%22%20font-size%3D%2222%22%3EMwriFlix%3C%2Ftext%3E%3C%2Fsvg%3E';
         if (window.location.protocol.startsWith('file')) return url;
         const PROXIED_IMAGE_HOSTS = /(^|\.)(server-hi-speed-iran\.info|image\.tmdb\.org|tmdb\.org|themoviedb\.org|placehold\.co)$/i;
+        const TMDB_HOSTS = /(^|\.)(image\.tmdb\.org|tmdb\.org|themoviedb\.org)$/i;
         try {
             const host = new URL(url, window.location.href).hostname;
             if (PROXIED_IMAGE_HOSTS.test(host)) {
-                return `/api/img?url=${encodeURIComponent(url)}`;
+                const native = Boolean(window.mwriImage && window.mwriImage.isNative);
+                // The provider host is directly reachable from the phone; only the
+                // filtered TMDB artwork really needs the Worker in between.
+                if (native && !TMDB_HOSTS.test(host)) return url;
+                const path = `/api/img?url=${encodeURIComponent(url)}`;
+                return window.mwriImage && typeof window.mwriImage.url === 'function'
+                    ? window.mwriImage.url(path)
+                    : path;
             }
         } catch (e) {
             return url;
         }
         return url;
+    }
+
+    /**
+     * Displayable URL for `url`: in the app a proxied bitmap is fetched through
+     * the attested fetch() and comes back as a `blob:` URL, because an <img> or
+     * a CSS background cannot send `X-Mwri-App` (see js/config.js). Resolves to
+     * '' when the bitmap cannot be obtained, so callers can keep a fallback.
+     */
+    resolveImageUrl(url) {
+        if (!url) return Promise.resolve('');
+        const loader = window.mwriImage;
+        if (loader && loader.isNative === true && typeof loader.load === 'function') {
+            return Promise.resolve(loader.load(url)).then((display) => display || '').catch(() => '');
+        }
+        return Promise.resolve(url);
+    }
+
+    /**
+     * Point an <img> at `url` without ever leaving the WebView's torn-image glyph
+     * on screen. A failed load tries `fallbackUrl` exactly once, then hides the
+     * element (the card/hero keeps its gradient instead of a broken icon).
+     */
+    setImageSource(imgEl, url, fallbackUrl) {
+        if (!imgEl) return;
+        const fallback = fallbackUrl ? String(fallbackUrl) : '';
+        let triedFallback = false;
+
+        imgEl.onerror = () => {
+            const current = imgEl.getAttribute ? (imgEl.getAttribute('src') || '') : '';
+            if (!triedFallback && fallback && current !== fallback) {
+                triedFallback = true;
+                imgEl.src = fallback;
+                return;
+            }
+            imgEl.onerror = null;
+            if (imgEl.removeAttribute) imgEl.removeAttribute('src');
+            else imgEl.src = '';
+            imgEl.style.visibility = 'hidden';
+        };
+
+        if (!url) {
+            imgEl.onerror = null;
+            if (imgEl.removeAttribute) imgEl.removeAttribute('src');
+            else imgEl.src = '';
+            imgEl.style.visibility = 'hidden';
+            return;
+        }
+
+        imgEl.style.visibility = '';
+        imgEl.src = url;
+    }
+
+    /**
+     * Paints one image into the two slots the hero/details banner use: the CSS
+     * background of `bgEl` and an optional covering <img>. Resolves to the URL
+     * that was actually painted ('' when the bitmap failed and nothing changed),
+     * so an upgrade attempt can leave the previous backdrop in place.
+     */
+    setBackdropImage(bgEl, imgEl, url) {
+        return this.resolveImageUrl(url)
+            .then((display) => {
+                if (!display) {
+                    if (imgEl) this.setImageSource(imgEl, '');
+                    return '';
+                }
+                if (imgEl) {
+                    this.setImageSource(imgEl, display);
+                    // .hero-bg-poster starts at opacity:0 and fades in with the bitmap.
+                    imgEl.style.opacity = '1';
+                }
+                if (bgEl) {
+                    bgEl.style.backgroundImage = `url('${display}')`;
+                    bgEl.style.opacity = '1';
+                }
+                return display;
+            })
+            .catch(() => '');
     }
 
     /**
@@ -600,13 +695,10 @@ class CinemaApp {
         }
 
         // Poster Trailer Button
-        const posterTrailerBtn = document.getElementById('poster-play-trailer-btn');
-        if (posterTrailerBtn) {
-            posterTrailerBtn.addEventListener('click', () => {
-                if (!this.requireAuth('برای پخش تریلر رسمی فیلم، لطفاً ابتدا وارد حساب خود شوید.')) return;
-                if (this.selectedMovie) window.trailerManager.open(this.selectedMovie);
-            });
-        }
+        // The click handler is bound by mountDetailTrailerButton(), which also
+        // keeps the CTA inside the poster block (it is position:absolute and used
+        // to escape to `.movie-page-content` — see style.css).
+        this.mountDetailTrailerButton();
 
         // User 3-List Buttons inside Modal
         ['favorites', 'watched', 'watchLater'].forEach(listKey => {
@@ -1521,28 +1613,37 @@ class CinemaApp {
                 this.initCuratedHero(() => latestMovies);
             }
 
-            const initialResults = await Promise.all(
-                rowConfigs.slice(0, priorityCount).map((c, i) => {
-                    if (i === 0 && latestMovies) return latestMovies;
-                    return c.fetcher().catch(() => []);
-                })
-            );
-
-            // Preserve height during DOM replacement to completely eliminate CLS
+            // Progressive rendering: the placeholder is replaced immediately and each
+            // row paints as its own request settles. Awaiting Promise.all() here is what
+            // left the screen on «در حال بارگذاری…» for up to ~27 s on a filtered link.
             const currentHeight = container.offsetHeight;
             if (currentHeight > 0) {
                 container.style.minHeight = `${currentHeight}px`;
             }
 
-            container.innerHTML = '';
-            const cleanedInitial = initialResults.map(list => this.cleanItems(list || []));
+            container.innerHTML = this.buildRowSkeletons(priorityCount);
+
+            const paintRow = (index, rawItems) => {
+                const config = rowConfigs[index];
+                if (!config) return;
+                const items = this.cleanItems(rawItems || [])
+                    .map(item => ({ ...item, type: config.type || 'movie' }));
+                if (items.length === 0) return;
+                const row = this.renderMediaRowNode(config, items);
+                if (!row) return;
+                const skeleton = container.querySelector(`[data-row-skeleton="${index}"]`);
+                if (skeleton) {
+                    skeleton.replaceWith(row);
+                } else {
+                    container.appendChild(row);
+                }
+            };
 
             for (let i = 0; i < priorityCount; i++) {
-                const config = rowConfigs[i];
-                const items = (cleanedInitial[i] || []).map(item => ({ ...item, type: config.type || 'movie' }));
-                if (items.length > 0) {
-                    this.renderMediaRow(container, config, items);
-                }
+                const promise = (i === 0 && latestMovies) ? latestMovies : rowConfigs[i].fetcher();
+                // One slow request must never hide the rows that are already ready.
+                promise.then(raw => paintRow(i, raw)).catch(() => {});
+
             }
 
             // Smoothly release explicit pixel min-height to CSS
@@ -1573,9 +1674,27 @@ class CinemaApp {
     }
 
     /**
-     * Render a single horizontal media row with scroll buttons
+     * Lightweight placeholders shown while the first rows are still in flight, so a
+     * slow (or blocked) request never leaves the screen on a «loading» line.
      */
-    renderMediaRow(container, config, items) {
+    buildRowSkeletons(count) {
+        let html = '';
+        for (let i = 0; i < count; i++) {
+            let cards = '';
+            for (let c = 0; c < 5; c++) cards += '<div class="card-skeleton"></div>';
+            html += `<section class="media-row-section" data-row-skeleton="${i}">` +
+                '<div class="media-row-header"><div class="skeleton-line skeleton-title"></div></div>' +
+                `<div class="media-row-slider-wrapper"><div class="media-row-scroller">${cards}</div></div>` +
+                '</section>';
+        }
+        return html;
+    }
+
+    /**
+     * Build a row section node without inserting it, so a caller can swap it in place
+     * of that row's skeleton once the data arrives.
+     */
+    renderMediaRowNode(config, items) {
         const rowSection = document.createElement('section');
         rowSection.className = 'media-row-section';
         rowSection.id = config.id;
@@ -1631,7 +1750,13 @@ class CinemaApp {
             if (config.onMore) config.onMore();
         });
 
-        container.appendChild(rowSection);
+        return rowSection;
+    }
+
+    /** Backwards-compatible wrapper: build the row and append it. */
+    renderMediaRow(container, config, items) {
+        const rowSection = this.renderMediaRowNode(config, items);
+        if (rowSection) container.appendChild(rowSection);
     }
 
     /**
@@ -1812,12 +1937,10 @@ class CinemaApp {
         if (banner) {
             const heroImgEl = document.getElementById('hero-banner-img');
             if (movie.cover || movie.image) {
-                const heroImg = this.getProxiedImageUrl(movie.cover || movie.image);
-                if (heroImgEl) {
-                    heroImgEl.src = heroImg;
-                    heroImgEl.style.opacity = '1';
-                }
-                banner.style.backgroundImage = `url('${heroImg}')`;
+                // Paints both slots (CSS background + the covering <img>) and hides
+                // the <img> if the bitmap fails, so the WebView's torn-image glyph
+                // can never appear in the hero's corner.
+                this.setBackdropImage(banner, heroImgEl, this.getProxiedImageUrl(movie.cover || movie.image));
             }
             banner.style.opacity = '1';
             banner.classList.remove('has-tmdb-backdrop');
@@ -1828,6 +1951,8 @@ class CinemaApp {
             // ~20 KB), so stretching one across a 1600px hero looked like a dim
             // smear with a heavy overlay. The TMDB backdrop is ~180 KB at 1280px;
             // it goes through /api/img because image.tmdb.org is filtered in Iran.
+            // In the app those bytes are fetched (X-Mwri-App) and painted from a
+            // blob: URL; if that fails the provider image above simply stays.
             const heroKey = String(movie.id);
             if (window.cinemaApi && typeof window.cinemaApi.getTmdbBackdrop === 'function') {
                 window.cinemaApi
@@ -1836,10 +1961,10 @@ class CinemaApp {
                         if (!tmdbData || !tmdbData.backdrop) return;
                         // Only apply if the slider is still on the same movie.
                         if (!this.heroMovie || String(this.heroMovie.id) !== heroKey) return;
-                        const url = this.getProxiedImageUrl(tmdbData.backdrop);
-                        banner.style.backgroundImage = `url('${url}')`;
-                        if (heroImgEl) heroImgEl.src = url;
-                        banner.classList.add('has-tmdb-backdrop');
+                        return this.setBackdropImage(banner, heroImgEl, this.getProxiedImageUrl(tmdbData.backdrop))
+                            .then((painted) => {
+                                if (painted) banner.classList.add('has-tmdb-backdrop');
+                            });
                     })
                     .catch(() => {});
             }
@@ -2624,6 +2749,60 @@ class CinemaApp {
     }
 
     /**
+     * Keep the poster's «پخش تریلر» CTA where it belongs — the film's own block.
+     *
+     * `#poster-play-trailer-btn` is `position: absolute` inside
+     * `.movie-page-poster-box` (style.css). While that box had no `position`, the
+     * button anchored to `.movie-page-content` instead and painted a full-width red
+     * bar over «عناوین پیشنهادی و مشابه» — a trailer button in the similar-titles
+     * row. The CSS now establishes the containing block; this method keeps the DOM
+     * in agreement: exactly ONE CTA, inside the poster box (or the action row if the
+     * poster block is ever dropped), with its click handler bound.
+     *
+     * Idempotent, so it is safe to call on every details render.
+     */
+    mountDetailTrailerButton() {
+        const movieView = document.getElementById('movie-details-view');
+        if (!movieView) return null;
+
+        const holder = movieView.querySelector('.movie-page-poster-box')
+            || movieView.querySelector('.modal-actions');
+        if (!holder) return null;
+
+        let button = holder.querySelector('#poster-play-trailer-btn');
+        if (!button) {
+            button = document.getElementById('poster-play-trailer-btn');
+            if (!button) {
+                button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'poster-play-trailer-btn';
+                button.id = 'poster-play-trailer-btn';
+                button.title = 'پخش آنلاین تریلر رسمی';
+                button.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg><span>پخش تریلر</span>';
+            }
+            // Re-parents a CTA that ended up somewhere else (the related row, the
+            // page body) instead of leaving an absolute child free to float.
+            holder.appendChild(button);
+        }
+
+        // Duplicates are leftover markup; remove them rather than let each one paint
+        // over whatever section it happens to anchor to.
+        movieView.querySelectorAll('.poster-play-trailer-btn').forEach((node) => {
+            if (node !== button) node.remove();
+        });
+
+        if (button.dataset.mwriTrailerBound !== '1') {
+            button.dataset.mwriTrailerBound = '1';
+            button.addEventListener('click', () => {
+                if (!this.requireAuth('برای پخش تریلر رسمی فیلم، لطفاً ابتدا وارد حساب خود شوید.')) return;
+                if (this.selectedMovie) window.trailerManager.open(this.selectedMovie);
+            });
+        }
+
+        return button;
+    }
+
+    /**
      * Dedicated Movie & Serie Details Page View
      */
     async openMovieDetails(item, pushHistory = true) {
@@ -2642,6 +2821,24 @@ class CinemaApp {
         if (browsingArea) browsingArea.style.display = 'none';
         if (userListsView) userListsView.classList.remove('active');
         if (movieView) movieView.style.display = 'block';
+
+        // The trailer CTA lives in the film's own block (poster box / action row) and
+        // nowhere else; re-mount it before anything paints so a stray copy can never
+        // sit over the similar-titles row (style.css `.poster-play-trailer-btn`).
+        this.mountDetailTrailerButton();
+
+        // Release any explicit height left by an earlier render. A stale inline
+        // min-height here is exactly the long empty band the owner saw under the
+        // last row: the page was taller than its content.
+        if (movieView) {
+            movieView.style.minHeight = '';
+            movieView.style.height = '';
+        }
+        const movieContentEl = movieView && movieView.querySelector('.movie-page-content');
+        if (movieContentEl) {
+            movieContentEl.style.minHeight = '';
+            movieContentEl.style.height = '';
+        }
 
         // Scroll to top smoothly
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2683,28 +2880,26 @@ class CinemaApp {
         if (heroBg) {
             heroBg.classList.remove('has-tmdb-backdrop');
             const bgUrl = this.getProxiedImageUrl(item.cover || item.image);
-            heroBg.style.backgroundImage = `url('${bgUrl}')`;
+            this.setBackdropImage(heroBg, null, bgUrl);
 
             // Asynchronously fetch rich horizontal backdrop from TMDB.
             // The URL must go through /api/img: image.tmdb.org is blocked inside Iran,
             // and loading it raw left the slider black while the posters still worked.
+            // In the app the bytes are fetched with the attestation header and painted
+            // from a blob: URL; a failure leaves the provider backdrop above in place.
             window.cinemaApi.getTmdbBackdrop(item.title, item.year, item.type).then(tmdbData => {
                 if (tmdbData && tmdbData.backdrop && this.selectedMovie && String(this.selectedMovie.id) === String(item.id)) {
-                    heroBg.style.backgroundImage = `url('${this.getProxiedImageUrl(tmdbData.backdrop)}')`;
-                    heroBg.classList.add('has-tmdb-backdrop');
+                    return this.setBackdropImage(heroBg, null, this.getProxiedImageUrl(tmdbData.backdrop))
+                        .then((painted) => {
+                            if (painted) heroBg.classList.add('has-tmdb-backdrop');
+                        });
                 }
             }).catch(() => {});
         }
         if (posterImg) {
-            posterImg.src = this.getProxiedImageUrl(item.image);
-            posterImg.onerror = function() {
-                if (!this.dataset.fallback) {
-                    this.dataset.fallback = '1';
-                    this.src = item.image || '';
-                } else {
-                    this.src = 'data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22300%22%20height%3D%22450%22%20viewBox%3D%220%200%20300%20450%22%3E%3Crect%20width%3D%22300%22%20height%3D%22450%22%20fill%3D%22%23141724%22%2F%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%232b3245%22%20stroke-width%3D%226%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%22105%22%20y%3D%22150%22%20width%3D%2290%22%20height%3D%2290%22%20rx%3D%2212%22%2F%3E%3Cpath%20d%3D%22M105%20180h90M105%20210h90M135%20150v90M165%20150v90%22%2F%3E%3C%2Fg%3E%3Ctext%20x%3D%22150%22%20y%3D%22300%22%20text-anchor%3D%22middle%22%20fill%3D%22%233d465c%22%20font-family%3D%22sans-serif%22%20font-size%3D%2222%22%3EMwriFlix%3C%2Ftext%3E%3C%2Fsvg%3E';
-                }
-            };
+            // Second argument: the provider thumbnail, tried once before the element
+            // hides itself. A missing poster must never show a torn-image icon.
+            this.setImageSource(posterImg, this.getProxiedImageUrl(item.image), item.image || '');
         }
         const parsed = this.parseMovieDescription(item.description);
 
@@ -2831,7 +3026,11 @@ class CinemaApp {
         const section = document.getElementById('movie-related-section');
         if (!scroller) return;
 
-        scroller.innerHTML = '<div style="color: var(--text-secondary); padding: 1rem;">در حال دریافت عناوین پیشنهادی...</div>';
+        // The row stays hidden until it has real cards. A visible «عناوین پیشنهادی
+        // و مشابه» title over an empty scroller is pure dead space on a phone — and
+        // in the app it is where the escaped trailer CTA used to sit.
+        if (section) section.style.display = 'none';
+        scroller.innerHTML = '';
 
         let genreId = 2; // Default Action
         if (item.genres && Array.isArray(item.genres) && item.genres.length > 0) {
@@ -2847,14 +3046,18 @@ class CinemaApp {
                 if (section) section.style.display = 'none';
                 return;
             }
-            if (section) section.style.display = 'block';
             filtered.forEach(m => {
                 scroller.appendChild(this.createCardElement(m));
             });
             this.enableDragToScroll(scroller);
         } catch (e) {
+            scroller.innerHTML = '';
             if (section) section.style.display = 'none';
+            return;
         }
+
+        // Only claim the vertical space once the cards are actually in the DOM.
+        if (section) section.style.display = scroller.children.length > 0 ? 'block' : 'none';
     }
 
     /**

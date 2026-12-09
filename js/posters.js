@@ -65,6 +65,27 @@
     /** Catalogue host, kept in sync with app.js getProxiedImageUrl(). */
     var CATALOGUE_HOST_PATTERN = /(^|\.)server-hi-speed-iran\.info$/i;
 
+    /**
+     * In-app cap on proxied upgrades per rolling minute: the Worker's `/api/img`
+     * bucket is 30/min per IP and every proxied bitmap counts against it
+     * (RATE_LIMIT_CONFIG['tmdb-backdrop'] = 30 in mwri-core). The hero and the
+     * detail backdrop draw from the same bucket, so the poster sweep must leave
+     * them room. Website behaviour is untouched (the budget is native-only).
+     */
+    var NATIVE_UPGRADE_PER_MINUTE = 10;
+    var nativeUpgrade = { startedAt: 0, count: 0 };
+
+    function nativeUpgradeBudget() {
+        var now = Date.now();
+        if (!nativeUpgrade.startedAt || now - nativeUpgrade.startedAt > 60000) {
+            nativeUpgrade.startedAt = now;
+            nativeUpgrade.count = 0;
+        }
+        if (nativeUpgrade.count >= NATIVE_UPGRADE_PER_MINUTE) return false;
+        nativeUpgrade.count += 1;
+        return true;
+    }
+
     /* -----------------------------------------------------------------------
      * State
      * --------------------------------------------------------------------- */
@@ -159,11 +180,50 @@
                 if (proxied) return proxied;
             }
         } catch (e) {}
-        // Fallback: TMDB is blocked inside Iran, so proxy it ourselves.
+        // Fallback: TMDB is blocked inside Iran, so proxy it ourselves. The path
+        // is made absolute where the shim offers that, because the app's page
+        // origin (https://localhost) is not the API origin.
         if (/^https?:\/\/image\.tmdb\.org\//i.test(url)) {
             return (window.mwriApi ? window.mwriApi('/api/img') : '/api/img') + '?url=' + encodeURIComponent(url);
         }
         return url;
+    }
+
+    /**
+     * The URL to actually put on the <img>.
+     *
+     * Inside the app a proxied `/api/img?…` target cannot be hot-linked: the
+     * Worker only serves it with the `X-Mwri-App` attestation, and a header
+     * cannot be attached to an image request (see js/config.js, mwriImage.load).
+     * The bytes are therefore fetched and come back as a `blob:` URL. On the
+     * website — and for any URL the proxy is not involved in — this resolves to
+     * the input unchanged, so nothing changes there.
+     *
+     * Never rejects: '' means "no displayable bitmap, keep the catalogue thumb".
+     */
+    function displayTarget(target) {
+        try {
+            var loader = window.mwriImage;
+            if (loader && loader.isNative === true && typeof loader.load === 'function') {
+                // One proxied bitmap = one unit of the Worker's 30/min /api/img
+                // bucket, which the hero and the detail backdrop share. Measured
+                // on 2026-12-09: a 45-request burst answered 34x200 then 429, and
+                // a first render asks for ~30 poster upgrades alone — which is
+                // exactly what left the hero without a backdrop. The sweep is
+                // therefore capped; the remaining cards keep their catalogue
+                // thumbnails, which the owner already sees as "fine".
+                if (!nativeUpgradeBudget()) return Promise.resolve('');
+                return Promise.resolve(loader.load(target)).then(
+                    function (display) {
+                        return display || '';
+                    },
+                    function () {
+                        return '';
+                    }
+                );
+            }
+        } catch (e) {}
+        return Promise.resolve(target);
     }
 
     /* -----------------------------------------------------------------------
@@ -325,32 +385,38 @@
             var original = text(img.getAttribute('src'));
             var previousHandler = img.onerror;
 
-            var preload = new Image();
-            preload.onload = function () {
-                try {
-                    img.__mwriPosterOriginal = original;
-                    img.__mwriPosterApplied = true;
-                    // Lazily-loaded like the catalogue image it replaces.
-                    img.loading = 'lazy';
-                    img.onerror = function () {
-                        // 1st failure: back to the catalogue thumbnail.
-                        if (img.__mwriPosterOriginal && img.getAttribute('src') !== img.__mwriPosterOriginal) {
-                            img.src = img.__mwriPosterOriginal;
-                            return;
-                        }
-                        // 2nd failure: hand the element back to the app's handler.
-                        img.onerror = previousHandler;
-                        if (typeof previousHandler === 'function') {
-                            try {
-                                previousHandler.call(img, arguments[0]);
-                            } catch (e) {}
-                        }
-                    };
-                    img.src = target;
-                } catch (e) {}
-            };
-            preload.onerror = noop; // Keep the catalogue thumbnail, silently.
-            preload.src = target;
+            displayTarget(target).then(function (display) {
+                // No displayable bitmap (upgrade 404 / fetch refused): the catalogue
+                // thumbnail already on the card stays, and no torn icon appears.
+                if (!display) return;
+
+                var preload = new Image();
+                preload.onload = function () {
+                    try {
+                        img.__mwriPosterOriginal = original;
+                        img.__mwriPosterApplied = true;
+                        // Lazily-loaded like the catalogue image it replaces.
+                        img.loading = 'lazy';
+                        img.onerror = function () {
+                            // 1st failure: back to the catalogue thumbnail.
+                            if (img.__mwriPosterOriginal && img.getAttribute('src') !== img.__mwriPosterOriginal) {
+                                img.src = img.__mwriPosterOriginal;
+                                return;
+                            }
+                            // 2nd failure: hand the element back to the app's handler.
+                            img.onerror = previousHandler;
+                            if (typeof previousHandler === 'function') {
+                                try {
+                                    previousHandler.call(img, arguments[0]);
+                                } catch (e) {}
+                            }
+                        };
+                        img.src = display;
+                    } catch (e) {}
+                };
+                preload.onerror = noop; // Keep the catalogue thumbnail, silently.
+                preload.src = display;
+            });
         } catch (e) {
             // Never let an image swap break the render pass.
         }

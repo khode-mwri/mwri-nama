@@ -10,6 +10,25 @@ const API_CONFIG = {
     CACHE_EXPIRY_MS: 30 * 60 * 1000 // 30 minutes cache in sessionStorage
 };
 
+/**
+ * fetch() with a hard timeout. Several call sites used a bare fetch on the detail
+ * page's critical path; on a filtered connection those never settle, so the page sat
+ * on its spinner forever instead of showing what it already had.
+ */
+async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+        try {
+            controller.abort('timeout');
+        } catch (e) { /* nothing to do */ }
+    }, timeoutMs);
+    try {
+        return await fetch(url, { ...options, signal: options.signal || controller.signal });
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
 class CinemaAPI {
     constructor() {
         this.memoryCache = new Map();
@@ -203,7 +222,7 @@ class CinemaAPI {
         if (!title) return { dubbed: [], subbed: [], original: [], seasons: [] };
         try {
             const url = `/api/extra-sources?title=${encodeURIComponent(title)}&year=${encodeURIComponent(year || '')}&type=${encodeURIComponent(type || 'movie')}`;
-            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            const res = await fetchWithTimeout(url, { headers: { 'Accept': 'application/json' } }, 8000);
             if (res.ok) {
                 return await res.json();
             }
@@ -220,7 +239,7 @@ class CinemaAPI {
         if (!title) return null;
         try {
             const url = `/api/tmdb-backdrop?title=${encodeURIComponent(title)}&year=${encodeURIComponent(year || '')}&type=${encodeURIComponent(type || 'movie')}`;
-            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            const res = await fetchWithTimeout(url, { headers: { 'Accept': 'application/json' } }, 8000);
             if (res.ok) {
                 const data = await res.json();
                 return data && data.backdrop ? data : null;

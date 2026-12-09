@@ -1304,6 +1304,16 @@ body.modal-open {
     box-shadow: 0 6px 20px rgba(229, 9, 20, 0.6);
 }
 
+/* The CTA above is absolutely positioned inside `.movie-page-poster-box`. If a
+   markup/render change ever moves it out of that box it anchors to the nearest
+   positioned ancestor instead and floats over unrelated sections. Hide such a
+   stray rather than let it cover the page again. */
+.movie-page-content > .poster-play-trailer-btn,
+.movie-related-section .poster-play-trailer-btn,
+.movie-related-section .btn-primary {
+    display: none !important;
+}
+
 .card-body {
     padding: 0.85rem;
     display: flex;
@@ -1478,6 +1488,11 @@ body.modal-open {
 }
 
 .movie-page-poster-box {
+    /* The «پخش تریلر» CTA in this box is position:absolute. Without a containing
+       block here it escaped to `.movie-page-content` and painted a full-width red
+       bar over «عناوین پیشنهادی و مشابه» (owner screenshot 2). */
+    position: relative;
+    isolation: isolate;
     width: 220px;
     min-width: 220px;
     aspect-ratio: 2 / 3;
@@ -1496,6 +1511,9 @@ body.modal-open {
 
 .movie-page-info-text {
     flex: 1;
+    /* A flex child defaults to min-width:auto, so a long Latin/Persian title
+       refused to shrink and ran off the RTL start edge instead of wrapping. */
+    min-width: 0;
 }
 
 .movie-page-title {
@@ -1504,6 +1522,9 @@ body.modal-open {
     line-height: 1.25;
     margin-bottom: 0.75rem;
     text-shadow: 0 4px 20px rgba(0, 0, 0, 0.8);
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    hyphens: auto;
 }
 
 .movie-page-synopsis-box {
@@ -1522,11 +1543,19 @@ body.modal-open {
     display: flex;
     align-items: center;
     gap: 0.6rem;
+    /* Long Persian section titles must wrap after the red accent bar; without
+       these the text is clipped at the bar on narrow screens. */
+    min-width: 0;
+    flex-wrap: wrap;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+    word-break: break-word;
 }
 
 .movie-section-title::before {
     content: '';
     display: inline-block;
+    flex: 0 0 auto;
     width: 4px;
     height: 1.2rem;
     background: var(--accent-red);
@@ -1662,6 +1691,57 @@ body.modal-open {
 
     .movie-page-synopsis-box {
         padding: 1.25rem;
+    }
+}
+
+/* --------------------------------------------------------------------------
+   Detail page: fixed bottom chrome and page-tail spacing
+   --------------------------------------------------------------------------
+   Two fixed layers sit on top of the page bottom: the site's mobile bottom nav
+   (64px, style.css) and — inside the Android shell only — the native «دانلودها»
+   pill that app/native-bridge/download.js pins at
+   `bottom: calc(76px + env(safe-area-inset-bottom))` with `height: 36px`.
+
+   The pill's offset already clears the nav, so the two are combined with max()
+   instead of added: 112px of chrome in the app, 64px for the bare mobile site,
+   0 elsewhere. The pill's offsets are duplicated between the bridge and this
+   file; the bridge can drop its copy and read `--mwri-fab-offset` instead. */
+:root {
+    --mwri-nav-height: 0px;   /* fixed bottom nav, only on narrow screens */
+    --mwri-fab-offset: 0px;   /* viewport bottom → top edge of the downloads pill */
+    --mwri-safe-bottom: env(safe-area-inset-bottom, 0px);
+    --mwri-bottom-chrome: calc(
+        max(var(--mwri-nav-height), var(--mwri-fab-offset)) + var(--mwri-safe-bottom)
+    );
+}
+
+@media (max-width: 768px) {
+    :root {
+        --mwri-nav-height: 64px;
+    }
+}
+
+/* native-bridge/index.js tags <html class="is-native">; player.js sets
+   <html data-mwri-native>. 76px bottom offset + the pill's own 36px height. */
+html.is-native,
+html[data-mwri-native] {
+    --mwri-fab-offset: 112px;
+}
+
+.movie-page-section {
+    /* Was `5rem`: an 80px empty black band after the last row of every detail
+       page — the dead space the owner saw under the leftover trailer button.
+       The footer keeps its own 5rem separation, and the fixed bottom chrome is
+       reserved once, at the document tail (see `.site-footer`). */
+    padding-bottom: 1rem;
+}
+
+@media (max-width: 768px) {
+    /* 4rem margin + 2.5rem padding = ~104px of dead band between the comments
+       block and the similar-titles row on a phone. */
+    .movie-related-section {
+        margin-top: 2rem;
+        padding-top: 1.5rem;
     }
 }
 
@@ -3183,6 +3263,9 @@ body.modal-open {
     border-top: 1px solid var(--border-glass);
     margin-top: 5rem;
     padding: 3rem 0;
+    /* Let the last footer line scroll clear of the fixed bottom nav and — inside
+       the Android shell — the native «دانلودها» pill (see --mwri-bottom-chrome). */
+    padding-bottom: calc(1.5rem + var(--mwri-bottom-chrome));
     background: var(--bg-surface);
     color: var(--text-secondary);
     font-size: 0.85rem;
@@ -5906,3 +5989,36 @@ body.modal-open {
     color: var(--accent-gold);
 }
 
+/* Progressive row placeholders: shown while the first rows are in flight so a slow
+   or filtered connection never sits on a «loading» line. */
+.card-skeleton {
+    flex: 0 0 auto;
+    width: 168px;
+    aspect-ratio: 2 / 3;
+    border-radius: var(--radius-md);
+    background: linear-gradient(100deg, #141724 30%, #1c2133 50%, #141724 70%);
+    background-size: 220% 100%;
+    animation: mwri-skeleton 1.4s ease-in-out infinite;
+}
+
+.skeleton-line {
+    height: 16px;
+    border-radius: 8px;
+    background: linear-gradient(100deg, #141724 30%, #1c2133 50%, #141724 70%);
+    background-size: 220% 100%;
+    animation: mwri-skeleton 1.4s ease-in-out infinite;
+}
+
+.skeleton-title {
+    width: 220px;
+}
+
+@keyframes mwri-skeleton {
+    0% { background-position: 120% 0; }
+    100% { background-position: -20% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .card-skeleton,
+    .skeleton-line { animation: none; }
+}
