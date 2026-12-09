@@ -308,8 +308,11 @@ class CinemaApp {
         // Fallback to ensure splash screen doesn't get stuck if network is slow
         setTimeout(() => this.hideSplashScreen(), 700);
 
-        // Load Initial Content
-        await this.loadGenres();
+        // Paint first, fetch in parallel. This used to await loadGenres() and only
+        // then start the home feed, so the splash waited for two serial network
+        // round-trips before anything appeared — the slow cold start.
+        const genresReady = this.loadGenres().catch(() => {});
+        this.hideSplashScreen();
 
         // Check for Deep-Linked Movie in URL (?movie=...)
         // Check for Deep-Linked Movie or Tab in URL (?m=... or ?tab=...)
@@ -331,6 +334,9 @@ class CinemaApp {
         } else {
             await this.navigate('home', false);
         }
+
+        // The genre strip only decorates the header; never block the feed on it.
+        await genresReady;
     }
 
     /**
