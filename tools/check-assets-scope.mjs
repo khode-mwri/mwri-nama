@@ -36,6 +36,7 @@ const ALLOWED = [
   /^js\/config\.js$/, // runtime config + the app transport shim (no secrets)
   /^js\/back-button\.js$/, // hardware back handler (app only) // runtime config + the app transport shim (no secrets)
   /^js\/posters\.js$/, // TMDB poster upgrader (no secrets)
+  /^js\/search-rank\.js$/, // search relevance ranking (no secrets) // TMDB poster upgrader (no secrets)
 
   /^index\.html$/,
   /^style(\.min)?\.css$/,

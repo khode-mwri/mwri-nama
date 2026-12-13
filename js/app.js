@@ -2602,7 +2602,12 @@ class CinemaApp {
 
         try {
             const rawResults = await window.cinemaApi.search(query, this.searchAbortController.signal);
-            const allItems = this.cleanItems(rawResults || []);
+            // The upstream search is loose (measured: 3 of 12 unrelated for "batman",
+            // 8 of 9 for "ماتریکس"), so the list is re-scored and de-noised locally.
+            const cleaned = this.cleanItems(rawResults || []);
+            const allItems = (window.MwriSearchRank && window.MwriSearchRank.rank)
+                ? window.MwriSearchRank.rank(cleaned, query)
+                : cleaned;
             this.lastSearchQuery = query;
             this.lastRawSearchResults = allItems;
             this.renderFilteredSearchResults();
