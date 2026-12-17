@@ -634,6 +634,9 @@ class MXPlayer {
         this.currentQuality = qualityTitle || '';
         this.availableSources = availableSources || [];
         this.hasTriedDirectFallback = false;
+        // A watchdog armed for a previous attempt must never fire into this one.
+        clearTimeout(this.fallbackTimer);
+        this.fallbackTimer = null;
         this.hideResumeBanner();
         const staleBanner = document.getElementById('mx-error-banner');
         if (staleBanner) staleBanner.classList.remove('show');
@@ -1528,15 +1531,51 @@ class MXPlayer {
         }
     }
 
+    /**
+     * After the proxy fails, `onError` retries the direct source once. A blocked or
+     * aborted attempt does not always fire `error` again, so this watchdog shows the
+     * banner instead of leaving the spinner forever.
+     *
+     * The relay (or a direct origin) can be slow on the first byte, so the old flat
+     * 9s "not playing => banner" rule was premature: while the element is still
+     * connecting, or bytes have already arrived and it is merely buffering, the
+     * source is not dead. Wait for it (bounded to 30s from the fallback start) and
+     * leave real failures to the `error` event / genuine no-progress timeout.
+     */
     armFallbackWatchdog() {
         clearTimeout(this.fallbackTimer);
-        this.fallbackTimer = setTimeout(() => {
+        const startedAt = Date.now();
+        const MAX_WAIT_MS = 30000;
+        const check = () => {
             this.fallbackTimer = null;
             if (!this.isOpen()) return;
             const video = this.video;
-            const playing = video && !video.paused && video.readyState >= 3;
-            if (!playing) this.showErrorBanner();
-        }, 9000);
+            if (!video) {
+                this.showErrorBanner();
+                return;
+            }
+            // An explicit media error is handled by onError()/diagnose().
+            if (video.error) {
+                this.showErrorBanner();
+                return;
+            }
+            const playing = !video.paused && video.readyState >= 3;
+            if (playing) return;
+            // Metadata + a frame, or anything buffered: data has arrived. A stall
+            // here is buffering (the spinner covers it), not an unreachable source.
+            let buffered = 0;
+            try { buffered = video.buffered ? video.buffered.length : 0; } catch (e) {}
+            if (video.readyState >= 2 || buffered > 0) return;
+            // Still connecting/fetching with no frame yet: slow first byte. Re-check
+            // every 3s, but do not wait forever on a truly hung attempt.
+            const stillConnecting = video.networkState === 2 /* NETWORK_LOADING */ || video.readyState >= 1;
+            if (stillConnecting && Date.now() - startedAt < MAX_WAIT_MS) {
+                this.fallbackTimer = setTimeout(check, 3000);
+                return;
+            }
+            this.showErrorBanner();
+        };
+        this.fallbackTimer = setTimeout(check, 9000);
     }
 
     showErrorBanner() {
@@ -1569,6 +1608,9 @@ class MXPlayer {
         const vlcIOS = attr('vlc-x-callback://x-callback-url/stream?url=' + encodeURIComponent(src));
         if (actionWrap) {
             actionWrap.innerHTML = `
+                <button id="mx-error-retry-btn" type="button" class="btn-primary" style="display: none; font-size: 0.85rem; padding: 0.5rem 1rem; align-items: center; gap: 0.4rem;">
+                    <span>🔄</span> تلاش دوباره
+                </button>
                 ${isAndroid ? `
                     <a href="${mxIntent}" class="btn-primary" style="font-size: 0.85rem; padding: 0.5rem 1rem; display: inline-flex; align-items: center; gap: 0.4rem; background: #0077ff;">
                         <span>▶️</span> پخش در MX Player
@@ -1613,6 +1655,22 @@ class MXPlayer {
                     را نصب کن (ویندوز، مک، آیفون، اندروید).
                 </p>
             `;
+
+            // «تلاش دوباره» is revealed by player-compat.js only for UNREACHABLE
+            // (the Iranian relay did not answer). Re-run the same playback request:
+            // play() clears the one-shot direct fallback, the old watchdog/banner and
+            // history is not pushed again because the modal is still open. In the
+            // Android app window.mxPlayer.play is the native-bridge shim, so this
+            // hands the same movie/source back to the native player.
+            document.getElementById('mx-error-retry-btn')?.addEventListener('click', () => {
+                if (!this.currentMovie || !this.currentSource) return;
+                banner.classList.remove('show');
+                try {
+                    this.play(this.currentMovie, this.currentSource, this.currentQuality, this.availableSources);
+                } catch (e) {
+                    window.app?.showToast?.('تلاش دوباره ممکن نشد؛ صفحه را بازخوانی کنید.');
+                }
+            });
 
             // Desktop: a playlist file is the only handoff that works without a URL
             // scheme being installed. Built locally, so it costs the Worker nothing.

@@ -6,14 +6,17 @@
  *
  * Why this exists:
  * The built-in banner blames MKV for every playback failure. In practice the
- * dominant cause is different: the media origins only answer Iranian IPs, while
- * the Cloudflare Worker that proxies them runs outside Iran, so `/api/stream`
- * answers 502 with the origin's own Persian message. `/api/stream` also needs a
- * logged-in session and answers 401 (Persian JSON) otherwise.
+ * dominant cause is different: the media origins only answer Iranian IPs, so
+ * `/api/stream` reaches them through the Worker's Iranian relay. When that relay
+ * is down (or the origin hangs) `/api/stream` answers 502 with the origin's own
+ * Persian message, and a relay that is simply slow on the first byte can time
+ * out too. `/api/stream` also needs a logged-in session and answers 401
+ * (Persian JSON) otherwise.
  *
  * This file does not try to make unsupported files play. It inspects the request
  * the player actually made and relabels the banner with the real reason plus the
- * one action that works (log in / download the file / watch it in the app).
+ * actions that can work (log in / retry when the relay is down / download the
+ * file / watch it in the app).
  *
  * Fixed 1405/09: this used to HEAD `player.currentSource`, i.e. the raw catalog
  * URL. Every catalog URL is `http://<iran-only host>`, so from an https page that
@@ -118,8 +121,8 @@
       if (contentType.indexOf('matroska') !== -1) return { code: 'MKV', detail: contentType };
       return { code: 'CODEC', detail: contentType || 'HTTP ' + status };
     }
-    // Everything else is the upstream origin failing behind the proxy: our 502 JSON,
-    // the origin's nginx 403, or Cloudflare's 522/530 pages.
+    // Everything else is the Iranian relay/origin failing behind the proxy: our 502
+    // JSON, the origin's nginx 403, or Cloudflare's 522/530 pages.
     return { code: 'UNREACHABLE', detail: messageFromBody(body) };
   }
 
@@ -128,7 +131,7 @@
    *   LOGIN        – /api/stream answered 401: no session (player needs a login)
    *   RATELIMIT    – /api/stream answered 429: per-IP stream budget hit
    *   BLOCKED      – /api/stream answered 403: host/hotlink guard refused it
-   *   UNREACHABLE  – the proxy answered an error (502 = origin unreachable)
+   *   UNREACHABLE  – the proxy answered an error (502 = relay/origin unreachable)
    *   MKV          – reachable, but served as Matroska
    *   CODEC        – reachable and playable in theory, browser refused the codec
    *   MIXED        – http:// source on an https:// page the browser blocks
@@ -151,7 +154,7 @@
    * GET (not HEAD): a HEAD response never carries a body, and the interesting part
    * of a failing answer is the message. `Range: bytes=0-1` keeps a *working* media
    * request to two bytes and the body of a successful response is aborted at once.
-   * A 6s timeout covers the case where the origin hangs the Worker's subrequest.
+   * A 6s timeout covers the case where the relay/origin hangs the Worker's subrequest.
    */
   function probeStream(probeUrl) {
     var now = Date.now();
@@ -198,7 +201,7 @@
       })
       .catch(function (err) {
         clearTimeout(timer);
-        // Aborted by our own timeout: the Worker is stuck on the Iranian origin.
+        // Aborted by our own timeout: the Worker is stuck on the Iranian relay/origin.
         if (timedOut || (err && err.name === 'AbortError')) return { code: 'UNREACHABLE', detail: '' };
         return { code: 'NETWORK', detail: (err && err.message) || '' };
       });
@@ -234,12 +237,13 @@
       }
     },
     UNREACHABLE: {
-      title: '⚠️ این منبع از سرور سایت قابل دریافت نیست',
+      title: '⚠️ رلهٔ ایران در این لحظه جواب نداد',
       body: function (detail) {
         return (
-          'سرور میزبان این فیلم فقط از داخل ایران پاسخ می‌دهد و سایت (که روی Cloudflare اجرا می‌شود) به آن دسترسی ندارد.' +
+          'سرور میزبان این فیلم فقط به IP ایران پاسخ می‌دهد؛ رلهٔ ایران در این لحظه جواب نداد. ' +
+          'چند لحظه بعد دوباره امتحان کنید یا از اپلیکیشن موری‌فلیکس استفاده کنید.' +
           (detail ? ' پاسخ سرور: «' + detail + '»' : '') +
-          ' فایل برای شما در دسترس است: آن را دانلود کنید یا در اپلیکیشن موری‌فلیکس تماشا کنید.'
+          ' فایل برای شما در دسترس است: آن را دانلود کنید یا در اپ تماشا کنید.'
         );
       }
     },
@@ -291,6 +295,21 @@
     wrap.insertBefore(link, wrap.firstChild);
   }
 
+  /**
+   * «تلاش دوباره» is rendered hidden by player.js showErrorBanner() and revealed
+   * only for UNREACHABLE: a broken file / missing login is not helped by asking
+   * the relay again. When shown it goes first, ahead of the app CTA that
+   * addAppCta() inserts at the front of the same row.
+   */
+  function setRetryVisible(visible) {
+    var retryBtn = document.getElementById('mx-error-retry-btn');
+    if (!retryBtn) return;
+    retryBtn.style.display = visible ? 'inline-flex' : 'none';
+    if (!visible) return;
+    var wrap = document.getElementById('mx-error-actions-wrap');
+    if (wrap && wrap.firstChild !== retryBtn) wrap.insertBefore(retryBtn, wrap.firstChild);
+  }
+
   function applyLabel(info) {
     var banner = document.getElementById('mx-error-banner');
     if (!banner) return;
@@ -303,6 +322,7 @@
     if (bodyEl) bodyEl.textContent = text.body(info.detail);
 
     if (info.code !== 'NETWORK') addAppCta();
+    setRetryVisible(info.code === 'UNREACHABLE');
   }
 
   /**
@@ -318,6 +338,7 @@
     var bodyEl = banner.querySelector('p');
     if (titleEl) titleEl.textContent = '⚠️ پخش آنلاین این فایل ممکن نشد';
     if (bodyEl) bodyEl.textContent = 'در حال بررسی علت با سرور سایت… چند لحظه صبر کنید.';
+    setRetryVisible(false);
   }
 
   function patchPlayer() {
