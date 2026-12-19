@@ -63,13 +63,29 @@
         return out.replace(/\s+/g, ' ').trim();
     }
 
-    /** The Persian title lives inside the catalogue's description blob. */
+    /**
+     * The Persian title lives inside the catalogue's description blob.
+     *
+     * Real descriptions use several label shapes: «نام فارسی : ماتریکس»,
+     * «نام پارسی سریال : فریسکو کینگ», «نام فارسی انیمیشن : ...»,
+     * «نام پارسی انیمیشن: ...», plus older rows that only say «نام فیلم: ...»,
+     * «نام انیمیشن: ...», «نام کارتون: ...», «نام اثر: ...» or a bare «نام : ...».
+     * «نام اصلی» and «نام دیگر ...» hold original/alternate names, not the Persian
+     * title, so they are deliberately not matched.
+     */
+    var PERSIAN_TITLE_PATTERNS = [
+        /(?:نام\s*(?:پارسی|فارسی)|عنوان\s*فارسی)(?:\s*(?:فیلم|سریال|انیمیشن|کارتون|مستند|برنامه|سینمایی|تلویزیونی))*\s*[:：]\s*([^\r\n]+)/,
+        /نام\s*(?:فیلم|سریال|انیمیشن|کارتون|مستند|برنامه|اثر)(?:\s*(?:سینمایی|تلویزیونی))*\s*[:：]\s*([^\r\n]+)/,
+        /(?:^|[\s\r\n])نام\s*[:：]\s*([^\r\n]+)/
+    ];
+
     function persianTitleOf(item) {
         var desc = String((item && item.description) || '');
-        var m = /نام پارسی\s*[:：]\s*([^\r\n]+)/.exec(desc);
-        if (m && m[1]) return m[1].trim();
-        var alt = /عنوان فارسی\s*[:：]\s*([^\r\n]+)/.exec(desc);
-        return alt && alt[1] ? alt[1].trim() : '';
+        for (var i = 0; i < PERSIAN_TITLE_PATTERNS.length; i++) {
+            var m = PERSIAN_TITLE_PATTERNS[i].exec(desc);
+            if (m && m[1] && m[1].trim()) return m[1].trim();
+        }
+        return '';
     }
 
     /** Strip the "(1971)" style year some titles carry, and bracketed noise. */
@@ -129,23 +145,12 @@
 
         var tokens = normalizedQuery.split(' ').filter(function (t) { return t.length > 0; });
 
-        // Persian query vs an item with no Persian title: no textual evidence either
-        // way, so keep it (low) rather than hiding a film the user probably means.
-        var queryIsPersian = /[\u0600-\u06FF]/.test(String(query || ''));
-
         var scored = [];
         for (var i = 0; i < list.length; i++) {
             var item = list[i];
             if (!item) continue;
             var score = scoreOne(item, normalizedQuery, tokens);
-            if (score <= 0) {
-                var hasPersianTitle = !!persianTitleOf(item);
-                if (queryIsPersian && !hasPersianTitle) {
-                    score = 34;
-                } else {
-                    continue;
-                }
-            }
+            if (score <= 0) continue;
             scored.push({
                 item: item,
                 score: score,

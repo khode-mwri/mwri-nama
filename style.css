@@ -716,6 +716,12 @@ body.modal-open {
     position: relative;
     z-index: 3;
     max-width: 680px;
+    /* A flex item's default min-width:auto lets an unbreakable child (the 10-dot row,
+       10 × 40px + gaps = 436px) push the whole block wider than the banner. At 390px the
+       banner only has ~310px of inner width, so the title/buttons were clipped off the
+       left edge and the arrows sat on top of the description. */
+    min-width: 0;
+    width: 100%;
 }
 
 .hero-badges {
@@ -847,6 +853,8 @@ body.modal-open {
     align-items: center;
     gap: 0.25rem;
     margin-top: 1.25rem;
+    max-width: 100%;
+    overflow: hidden;
 }
 
 /* 44x44px Accessible Touch Target (Lighthouse & WCAG Target Size Compliant) */
@@ -885,6 +893,31 @@ body.modal-open {
     width: 26px;
     background: var(--accent-red);
     box-shadow: 0 0 12px rgba(229, 9, 20, 0.7);
+}
+
+/* Phone / tablet hero: let the dot row shrink with the card instead of forcing a
+   436px min-content width, and hide the absolute arrows that would otherwise cover
+   the full-width description. The dots stay clickable for switching slides. */
+@media (max-width: 768px) {
+    .hero-content {
+        width: 100%;
+        min-width: 0;
+    }
+    .hero-slider-dots {
+        gap: 2px;
+    }
+    .hero-dot {
+        flex: 1 1 0;
+        min-width: 0;
+        max-width: 32px;
+        min-height: 36px;
+    }
+    .hero-dot.active::after {
+        width: 22px;
+    }
+    .hero-slider-nav-btn {
+        display: none;
+    }
 }
 
 /* Home Rows Container & Skeleton (Pre-allocated dimensions to strictly prevent CLS) */
@@ -1071,6 +1104,10 @@ body.modal-open {
     display: flex;
     align-items: center;
     gap: 0.3rem;
+    /* Was 95×21px: below the 24px minimum tap target and the label wrapped on phones. */
+    min-height: 36px;
+    padding: 0.2rem 0.35rem;
+    white-space: nowrap;
     transition: var(--transition-fast);
 }
 
@@ -3434,6 +3471,64 @@ html[data-mwri-native] {
         height: 380px;
         padding: 1.25rem;
     }
+    /* 390px hero (310px inner width): the two CTAs wrap to two rows, so trim the reserved
+       min-heights to keep the badges/title/description/buttons/dots inside the 380px card. */
+    .hero-badges {
+        margin-bottom: 0.5rem;
+    }
+    .hero-title {
+        min-height: 0;
+        margin-bottom: 0.5rem;
+    }
+    .hero-desc {
+        min-height: 0;
+        margin-bottom: 0.85rem;
+        -webkit-line-clamp: 2;
+    }
+    .hero-actions {
+        gap: 0.5rem;
+    }
+    .hero-actions .btn-primary,
+    .hero-actions .btn-secondary {
+        padding: 0.45rem 0.75rem;
+        font-size: 0.82rem;
+    }
+    .hero-slider-dots {
+        margin-top: 0.75rem;
+        gap: 2px;
+    }
+    .hero-dot {
+        max-width: 30px;
+        min-height: 34px;
+    }
+    .hero-dot.active::after {
+        width: 18px;
+    }
+    /* Five bottom-nav buttons measured 87+74+84+65+69 = 379px in a 358px bar: the fifth
+       item («لیست من») wrapped and was cut off at the screen edge. Share the row equally. */
+    .mobile-bottom-nav {
+        padding: 0 0.4rem;
+        gap: 2px;
+    }
+    .mobile-bottom-nav .nav-btn {
+        flex: 1 1 0;
+        min-width: 0;
+        padding: 0.5rem 0.25rem;
+        justify-content: center;
+        white-space: nowrap;
+        font-size: 0.82rem;
+        gap: 0.25rem;
+    }
+    .mobile-bottom-nav .nav-btn svg {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+    }
+    /* 44px tap target for the row «مشاهده همه» button (footer links get theirs next to
+       the .site-footer p a base rule, so the later base selector cannot override it). */
+    .media-row-more-btn {
+        min-height: 44px;
+    }
 }
 
 /* ==========================================================================
@@ -4585,6 +4680,40 @@ html[data-mwri-native] {
     transform: translateY(-2px);
 }
 
+/* Footer text links (@Bxiqm, «قوانین استفاده», «مالکیت و مجوز») are plain inline <a>
+   elements styled inline in index.html, so they measured only ~20px high. Keep them
+   inline-flex with a real tap target (desktop ≥ 32px, phone ≥ 44px below). */
+.site-footer p a {
+    display: inline-flex;
+    align-items: center;
+    vertical-align: middle;
+    min-height: 32px;
+}
+
+@media (max-width: 480px) {
+    .site-footer p a {
+        min-height: 44px;
+    }
+}
+
+/* js/free-access.js injects the campaign bar with its own late <style> (a 22×22 close
+   button and 30px side padding), so these overrides double the #id to win on specificity
+   without !important. The button becomes a 32×32 touch target; only the left padding is
+   widened (the close button sits on the left in this RTL bar) so the text loses 6px at
+   most, and the injected top/bottom padding and bottom offset stay untouched. */
+#mwri-free-bar#mwri-free-bar {
+    padding-left: 36px;
+}
+#mwri-free-bar#mwri-free-bar .mwri-free-bar-close {
+    width: 32px;
+    height: 32px;
+    left: 2px;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
 @media (max-width: 600px) {
     .telegram-header-btn .telegram-label {
         display: none;
@@ -4649,6 +4778,11 @@ html[data-mwri-native] {
         min-height: 240px !important;
         padding: 1.2rem 1.5rem !important;
         margin: 0.75rem 0 1.5rem !important;
+    }
+    /* Same overlap as portrait phones: hide the absolute arrows on short landscape
+       screens too (the dot row remains available to switch slides). */
+    .hero-slider-nav-btn {
+        display: none !important;
     }
     .hero-title {
         font-size: 1.35rem !important;

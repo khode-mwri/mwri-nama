@@ -112,6 +112,9 @@
     var raw = String(body || '').replace(/\s+/g, ' ').trim();
 
     if (status === 401) return { code: 'LOGIN', detail: messageFromBody(body) };
+    // The server's subscription gate: the free period is over and the user has
+    // no active subscription. The body carries the Persian explanation.
+    if (status === 402) return { code: 'SUBSCRIPTION', detail: messageFromBody(body) };
     if (status === 429) return { code: 'RATELIMIT', detail: messageFromBody(body) };
     // Our own guard answers plain text "Access Denied: …" (hotlink / host not on
     // the media whitelist). An origin's own 403 (nginx) is forwarded with the media
@@ -129,6 +132,7 @@
   /**
    * Resolves to one of:
    *   LOGIN        – /api/stream answered 401: no session (player needs a login)
+   *   SUBSCRIPTION – /api/stream answered 402: free period over, no active plan
    *   RATELIMIT    – /api/stream answered 429: per-IP stream budget hit
    *   BLOCKED      – /api/stream answered 403: host/hotlink guard refused it
    *   UNREACHABLE  – the proxy answered an error (502 = relay/origin unreachable)
@@ -224,6 +228,12 @@
       title: '⚠️ تعداد درخواست‌های پخش زیاد شد',
       body: function () {
         return 'برای محافظت از سرور، تعداد درخواست‌های پخش در هر دقیقه محدود است. چند لحظه صبر کنید و دوباره تلاش کنید.';
+      }
+    },
+    SUBSCRIPTION: {
+      title: '⚠️ اشتراک فعال لازم است',
+      body: function (detail) {
+        return detail || 'برای تماشای آنلاین اشتراک فعال لازم است.';
       }
     },
     BLOCKED: {
@@ -358,6 +368,9 @@
 
       // A late 'error' after the player closed must not fire a probe (or relabel).
       if (typeof player.isOpen === 'function' && !player.isOpen()) return;
+      // Immediate web MKV banner: the teardown of a previous stream is not a
+      // failure to probe; /api/stream was never requested.
+      if (player.suppressErrorEvents) return;
 
       var video = player.video;
       var errCode = 0;
@@ -376,6 +389,15 @@
 
     return true;
   }
+
+  // player.js uses this for the immediate "MKV cannot play in a browser" banner
+  // (no /api/stream attempt), so the user gets the same honest Persian label and
+  // actions as the old post-failure path. Exposed read-only for diagnostics/tests.
+  window.MwriPlayerCompat = {
+    applyLabel: applyLabel,
+    setRetryVisible: setRetryVisible,
+    categorize: categorize
+  };
 
   ready(function () {
     if (patchPlayer()) return;

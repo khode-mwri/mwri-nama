@@ -203,8 +203,15 @@ class CinemaAPI {
      * Search movies & series
      */
     async search(query, signal) {
-        if (!query || query.trim().length < 2) return [];
-        const res = await this.request(`search/${encodeURIComponent(query.trim())}`, {}, { signal, forceRefresh: true });
+        const raw = String(query == null ? '' : query).trim();
+        if (raw.length < 2) return [];
+        // The upstream /search/<term> route splits the path on '/', so a term
+        // like "AC/DC" lands on its 404 admin page (HTML, not JSON) and the
+        // search looks empty. Backslashes are rejected by the edge proxy for
+        // the same reason. Fold path separators into spaces before encoding.
+        const cleaned = raw.replace(/[\\/]+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (cleaned.length < 2) return [];
+        const res = await this.request(`search/${encodeURIComponent(cleaned)}`, {}, { signal, forceRefresh: true });
         return res && res.posters ? res.posters : [];
     }
 

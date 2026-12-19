@@ -46,6 +46,9 @@ class MXPlayer {
         this.hudTimer = null;
         this.fallbackTimer = null;
         this.lastTouchAt = 0;
+        // True while the modal is showing the immediate "MKV cannot play here"
+        // banner: tearing down the previous stream must not trigger a probe.
+        this.suppressErrorEvents = false;
         this._initialized = false;
     }
 
@@ -612,12 +615,70 @@ class MXPlayer {
     }
 
     /**
+     * Container of a media file from the URL path (query/hash ignored), e.g.
+     * 'mkv' or 'mp4'. Used to stop a doomed browser playback attempt before it
+     * reaches /api/stream. Returns '' when the URL has no media extension.
+     */
+    detectSourceContainer(sourceUrl, typeHint = '') {
+        const raw = String(sourceUrl || '').trim();
+        let path = raw.split(/[?#]/)[0];
+        try {
+            path = new URL(raw, 'https://mwri.app').pathname || path;
+        } catch (e) {}
+        try {
+            path = decodeURIComponent(path);
+        } catch (e) {}
+        const match = path.toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+        const MEDIA_EXTENSIONS = ['mp4', 'm4v', 'mkv', 'mk3d', 'webm', 'm3u8', 'mov', 'mpeg', 'mpg', 'ogv', 'ogg'];
+        if (match && MEDIA_EXTENSIONS.indexOf(match[1]) !== -1) {
+            return (match[1] === 'mk3d') ? 'mkv' : match[1];
+        }
+        // Fallback for extension-less CDN URLs; the URL path always wins when
+        // it carries a media extension (the upstream `type` field is unreliable).
+        const hint = String(typeHint || '').toLowerCase();
+        if (/m3u8|mpegurl|hls/.test(hint)) return 'm3u8';
+        if (/webm/.test(hint)) return 'webm';
+        if (/matroska|mkv/.test(hint)) return 'mkv';
+        if (/mp4|m4v/.test(hint)) return 'mp4';
+        if (/quicktime|\bmov\b/.test(hint)) return 'mov';
+        return '';
+    }
+
+    isMkvSource(sourceUrl, typeHint = '') {
+        return this.detectSourceContainer(sourceUrl, typeHint) === 'mkv';
+    }
+
+    /**
+     * True inside the Android app shell. The native-bridge shim replaces
+     * window.mxPlayer.play before the web player ever sees the call, so MKV still
+     * opens in ExoPlayer there; the web-player guard must stay off in that case.
+     */
+    isNativeAppPlayback() {
+        try {
+            if (window.MwriNative && window.MwriNative.isNative === true) return true;
+            if (window.MWRI_CONFIG && window.MWRI_CONFIG.isNative === true) return true;
+        } catch (e) {}
+        return false;
+    }
+
+    /**
      * Open player with movie & source URL
      */
-    play(movie, sourceUrl, qualityTitle = '', availableSources = []) {
+    play(movie, sourceUrl, qualityTitle = '', availableSources = [], typeHint = '') {
         // Without the markup there is nothing to drive; the old code threw a
         // TypeError on `.classList` and left a dead player in the page.
         if (!this.modal || !this.video) return;
+        this.suppressErrorEvents = false;
+
+        // Browsers cannot demux Matroska. On the plain web an MKV click used to
+        // set video.src and wait 5–24 s for /api/stream to fail before showing the
+        // «فرمت MKV پشتیبانی نمی‌شود» banner. Show that same banner immediately and
+        // never issue the stream request. The Android app/native bridge intercepts
+        // mxPlayer.play before this runs, so native MKV playback is unchanged.
+        if (this.isMkvSource(sourceUrl, typeHint) && !this.isNativeAppPlayback()) {
+            this.showMkvUnsupported(movie, sourceUrl, qualityTitle, availableSources);
+            return;
+        }
 
         const wasOpen = this.isOpen();
         // A quality switch re-enters play() for the *same* movie. That is a reload,
@@ -680,6 +741,63 @@ class MXPlayer {
 
         // Start Periodic Auto-Save Progress
         this.startAutoSave(movie && movie.id);
+        this.showControls();
+    }
+
+    /**
+     * Immediate web-only MKV state: opens the player modal, keeps the <video>
+     * element without a source (so no /api/stream request is made), and shows the
+     * regular error banner with its app/download/external-player actions. The
+     * Persian copy is applied by player-compat.js (same MKV label as the slow
+     * failure path); the static banner copy in index.html is the fallback.
+     */
+    showMkvUnsupported(movie, sourceUrl, qualityTitle = '', availableSources = []) {
+        const wasOpen = this.isOpen();
+
+        this.currentMovie = movie;
+        this.currentSource = sourceUrl;
+        this.currentQuality = qualityTitle || '';
+        this.availableSources = availableSources || [];
+        this.hasTriedDirectFallback = false;
+        // Any error event caused by dropping the previous stream is ours, not a
+        // playback failure to probe on /api/stream.
+        this.suppressErrorEvents = true;
+        clearTimeout(this.fallbackTimer);
+        this.fallbackTimer = null;
+        this.stopAutoSave();
+        this.hideResumeBanner();
+        const staleBanner = document.getElementById('mx-error-banner');
+        if (staleBanner) staleBanner.classList.remove('show');
+
+        this.setTitle(movie, this.currentQuality);
+
+        // Stop whatever was playing and drop its source, but never point the
+        // video element at the MKV.
+        try {
+            this.video.pause();
+            if (this.video.getAttribute('src')) {
+                this.video.removeAttribute('src');
+                this.video.load();
+            }
+        } catch (e) {}
+
+        this.showSpinner(false);
+        this.updatePlayButton(false);
+
+        this.modal.classList.add('active');
+        document.body.classList.add('modal-open');
+        this.modal.classList.remove('pseudo-landscape');
+        this.isLandscape = false;
+
+        if (!wasOpen && window.history && window.history.pushState) {
+            window.history.pushState({ modal: 'mx-player' }, '', window.location.href);
+        }
+
+        this.showErrorBanner();
+        if (window.MwriPlayerCompat && typeof window.MwriPlayerCompat.applyLabel === 'function') {
+            window.MwriPlayerCompat.applyLabel({ code: 'MKV', detail: '' });
+        }
+        this.showSpinner(false);
         this.showControls();
     }
 
@@ -779,6 +897,7 @@ class MXPlayer {
         this.currentQuality = '';
         this.availableSources = [];
         this.isLocked = false;
+        this.suppressErrorEvents = false;
         this.updateLockUI();
 
         // If closed via close button (not popstate), pop history state cleanly.
@@ -1315,8 +1434,9 @@ class MXPlayer {
 
                 item.querySelector('button')?.addEventListener('click', () => {
                     const curTime = this.video ? (this.video.currentTime || 0) : 0;
-                    this.play(this.currentMovie, src.url, src.quality, this.availableSources);
-                    if (this.video) this.video.currentTime = curTime;
+                    this.play(this.currentMovie, src.url, src.quality, this.availableSources, src.type);
+                    // The MKV guard keeps the video empty; do not seek an empty element.
+                    if (this.video && !this.suppressErrorEvents) this.video.currentTime = curTime;
                     this.closeSubtitleSheet();
                 });
 
@@ -1494,6 +1614,9 @@ class MXPlayer {
     }
 
     onError(e) {
+        // Ignore synthetic errors from tearing down a previous stream for the
+        // immediate MKV banner: there is nothing to diagnose on /api/stream.
+        if (this.suppressErrorEvents) return;
         console.warn('Playback error or unsupported codec in browser:', e);
 
         // 1. If currently using proxy and haven't tried direct source fallback yet, try direct source URL
@@ -1788,6 +1911,9 @@ class MXPlayer {
     showSpinner(show) {
         const spinner = document.getElementById('mx-buffering-spinner');
         if (!spinner) return;
+        // Never cover the immediate MKV explanation with the buffering spinner
+        // that the teardown's loadstart/emptied events may re-arm.
+        if (show && this.suppressErrorEvents) return;
         if (show) {
             spinner.classList.add('show');
         } else {

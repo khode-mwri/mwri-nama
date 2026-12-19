@@ -893,25 +893,57 @@ class AuthManager {
 
     /**
      * Log out current user
+     *
+     * After the first /api/auth/me the session lives in an HttpOnly cookie and
+     * `this.sessionToken` is null (syncCloudSession deletes the legacy localStorage token),
+     * so the request must NEVER be gated on it: only the server can revoke the session
+     * (sessions row + `Set-Cookie: token=; Max-Age=0`). The Bearer header is just an
+     * optional extra for the in-memory token from the login response.
+     *
+     * Local state is cleared only after the server confirmed the logout (2xx, or 401/403
+     * meaning the session is already gone). On a network/server failure we keep the user
+     * signed in and show an error so the logout button can be retried — clearing local
+     * state only would "log out" the tab while a reload silently logs the same account
+     * back in. Resolves to true on success, false on failure.
      */
     async logout() {
+        const headers = {};
         if (this.sessionToken) {
-            fetch('/api/auth/logout', {
+            headers['Authorization'] = 'Bearer ' + this.sessionToken;
+        }
+        let logoutFailed = false;
+        try {
+            const res = await this.safeFetch('/api/auth/logout', {
                 credentials: 'same-origin',
                 method: 'POST',
-                headers: { 'Authorization': 'Bearer ' + this.sessionToken }
-            }).catch(() => {});
+                headers
+            });
+            if (!res.ok && res.status !== 401 && res.status !== 403) {
+                logoutFailed = true;
+            }
+        } catch (e) {
+            logoutFailed = true;
         }
+
+        if (logoutFailed) {
+            try {
+                if (window.app && typeof window.app.showToast === 'function') {
+                    window.app.showToast('خروج از حساب کاربری انجام نشد. لطفاً اتصال اینترنت را بررسی کرده و دوباره تلاش کنید.');
+                }
+            } catch (e) {}
+            return false;
+        }
+
         this.sessionToken = null;
         // Drop the token and the legacy stores here as well: syncCloudSession only removes them
-        // on a successful /me, so after an offline/failed logout the token used to survive in
-        // localStorage and the next page load silently restored the session.
+        // on a successful /me, so a stale token used to survive in localStorage.
         try {
             localStorage.removeItem(this.STORAGE_TOKEN_KEY);
             localStorage.removeItem('mwri_local_users');
             localStorage.removeItem('cinemahub_registered_users');
         } catch (e) {}
         this.saveActiveSession(null);
+        return true;
     }
 
     isLoggedIn() {

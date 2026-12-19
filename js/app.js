@@ -848,9 +848,13 @@ class CinemaApp {
 
         const profileLogoutBtn = document.getElementById('profile-logout-btn');
         if (profileLogoutBtn) {
-            profileLogoutBtn.addEventListener('click', () => {
-                window.authManager.logout();
+            profileLogoutBtn.addEventListener('click', async () => {
+                // logout() now always contacts the server and only resolves true
+                // when the session was revoked (cookie cleared). On failure it
+                // keeps the user logged in and shows its own error toast.
+                const loggedOut = await window.authManager.logout();
                 this.closeProfileModal();
+                if (!loggedOut) return;
                 this.showToast('با موفقیت از حساب کاربری خارج شدید.');
                 this.navigate('home');
             });
@@ -2944,15 +2948,22 @@ class CinemaApp {
         }
 
         // Fetch Detailed Sources / Seasons & Extra Multi-Sources in parallel
+        // Guests get 401 from /api/extra-sources, so skip the doomed call and
+        // behave exactly as if the server had returned an empty source list.
+        const skipExtraSources = this.shouldSkipExtraSources();
         if (item.type === 'serie') {
             const [upstreamSeasons, extraSources] = await Promise.all([
                 window.cinemaApi.getSerieSeasons(item.id).catch(() => []),
-                window.cinemaApi.getExtraSources(item.title, item.year, 'serie').catch(() => ({ seasons: [] }))
+                skipExtraSources
+                    ? Promise.resolve({ seasons: [] })
+                    : window.cinemaApi.getExtraSources(item.title, item.year, 'serie').catch(() => ({ seasons: [] }))
             ]);
             this.renderCombinedSerieSeasons(upstreamSeasons, extraSources, sourcesContainer);
         } else {
             const upstreamSources = item.sources || [];
-            const extraSources = await window.cinemaApi.getExtraSources(item.title, item.year, 'movie').catch(() => ({ dubbed: [], subbed: [], original: [] }));
+            const extraSources = skipExtraSources
+                ? { dubbed: [], subbed: [], original: [] }
+                : await window.cinemaApi.getExtraSources(item.title, item.year, 'movie').catch(() => ({ dubbed: [], subbed: [], original: [] }));
             this.renderCombinedMovieSources(upstreamSources, extraSources, sourcesContainer);
         }
 
@@ -3252,13 +3263,20 @@ class CinemaApp {
             }
         });
 
-        // Deduplicate qualities per audio category so duplicate 720p or identical qualities are eliminated
-        const deduplicateSources = (sourcesList) => {
+        // Deduplicate per audio category. Keying on the quality label alone also
+        // swallowed real alternates: a 1080p MKV and a 1080p MP4, or two different
+        // 480p files, collided and only the first survived. Identity is now
+        // quality + audio category + container + URL, so truly identical rows are
+        // still removed while alternate files stay in a stable, readable list.
+        const deduplicateSources = (sourcesList, audioCategory = 'original') => {
             const seen = new Set();
             const result = [];
             sourcesList.forEach(src => {
                 if (!src || !src.url) return;
-                const key = `${src.quality || 'کیفیت اصلی'}`;
+                const quality = src.quality || 'کیفیت اصلی';
+                const container = this.detectSourceContainer(src.url, src.type) || 'unknown';
+                const url = String(src.url).trim();
+                const key = `${quality}|${audioCategory}|${container}|${url}`;
                 if (!seen.has(key)) {
                     seen.add(key);
                     result.push(src);
@@ -3278,11 +3296,17 @@ class CinemaApp {
             '480p': 8,
             'کیفیت اصلی': 9
         };
-        const sortByQuality = (list) => list.sort((a, b) => (qualityRank[a.quality] || 99) - (qualityRank[b.quality] || 99));
+        // Highest quality first; among equal qualities put a browser-playable
+        // source (MP4/WebM/HLS) before MKV, keeping quality ordering otherwise.
+        const sortByQuality = (list) => list.sort((a, b) => {
+            const qualityDiff = (qualityRank[a.quality] || 99) - (qualityRank[b.quality] || 99);
+            if (qualityDiff !== 0) return qualityDiff;
+            return this.getSourceContainerPreference(a) - this.getSourceContainerPreference(b);
+        });
 
-        const cleanDubbed = sortByQuality(deduplicateSources(dubbed));
-        const cleanSubbed = sortByQuality(deduplicateSources(subbed));
-        const cleanOriginal = sortByQuality(deduplicateSources(original));
+        const cleanDubbed = sortByQuality(deduplicateSources(dubbed, 'dubbed'));
+        const cleanSubbed = sortByQuality(deduplicateSources(subbed, 'subbed'));
+        const cleanOriginal = sortByQuality(deduplicateSources(original, 'original'));
 
         const tabs = [];
         if (cleanSubbed.length > 0) {
@@ -3322,11 +3346,13 @@ class CinemaApp {
                 } else if (src.isSubbed) {
                     badgeHtml = '<span class="source-badge-subbed">زیرنویس چسبیده</span>';
                 }
+                const containerBadgeHtml = this.getSourceContainerBadgeHtml(src);
 
                 item.innerHTML = `
                     <div class="source-label">
                         <span style="color: var(--accent-gold);">🎬</span>
                         <span>${src.quality || 'کیفیت استاندارد'}</span>
+                        ${containerBadgeHtml}
                         ${badgeHtml}
                     </div>
                     <div class="source-buttons">
@@ -3353,7 +3379,7 @@ class CinemaApp {
                     if (!this.checkSubscriptionAccess('برای پخش آنلاین فیلم، لطفاً اشتراک تهیه کنید.')) return;
                     const url = e.currentTarget.dataset.url;
                     const quality = e.currentTarget.dataset.quality;
-                    window.mxPlayer.play(this.selectedMovie, url, quality, activeTab.items);
+                    window.mxPlayer.play(this.selectedMovie, url, quality, activeTab.items, src.type);
                 });
 
                 item.querySelector('.btn-copy').addEventListener('click', (e) => {
@@ -3411,6 +3437,19 @@ class CinemaApp {
     }
 
     /**
+     * /api/extra-sources requires a session and answers 401 for guests. The
+     * detail page used to call it for every visitor and log a console 401 before
+     * falling back to empty lists; skip the request when we know nobody is logged in.
+     */
+    shouldSkipExtraSources() {
+        try {
+            return !!(window.authManager && typeof window.authManager.isLoggedIn === 'function' && !window.authManager.isLoggedIn());
+        } catch (e) {
+            return false;
+        }
+    }
+
+    /**
      * Helpers for Serie Season & Episode Parsing and Normalization
      */
     normalizeDigits(str) {
@@ -3435,6 +3474,90 @@ class CinemaApp {
         // Persian labels rendered as «فصل 1» / «1 کیفیت» instead of «فصل ۱» / «۱ کیفیت».
         const persianDigits = '۰۱۲۳۴۵۶۷۸۹';
         return this.normalizeDigits(String(n)).replace(/[0-9]/g, d => persianDigits[Number(d)]);
+    }
+
+    /**
+     * Container of a media file, read from the URL path first.
+     *
+     * The upstream `type` field cannot be trusted: item 36351 lists `.mp4` URLs
+     * whose `type` says "mkv". What the browser receives is decided by the URL path,
+     * so its extension wins; `type` is only a fallback for extension-less CDN URLs.
+     * Returns a lowercase extension such as 'mp4' / 'mkv' / 'm3u8', or '' if unknown.
+     */
+    detectSourceContainer(url, typeHint = '') {
+        const raw = String(url || '').trim();
+        let path = raw.split(/[?#]/)[0];
+        try {
+            path = new URL(raw, 'https://mwri.app').pathname || path;
+        } catch (e) {}
+        try {
+            path = decodeURIComponent(path);
+        } catch (e) {}
+
+        const MEDIA_EXTENSIONS = ['mp4', 'm4v', 'mkv', 'mk3d', 'webm', 'm3u8', 'mov', 'avi', 'flv', 'wmv', 'mpg', 'mpeg', 'ogv', 'ogg', '3gp', 'ts'];
+        const extMatch = path.toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+        if (extMatch && MEDIA_EXTENSIONS.indexOf(extMatch[1]) !== -1) {
+            return extMatch[1] === 'mk3d' ? 'mkv' : extMatch[1];
+        }
+
+        const hint = String(typeHint || '').toLowerCase();
+        if (/m3u8|mpegurl|hls/.test(hint)) return 'm3u8';
+        if (/webm/.test(hint)) return 'webm';
+        if (/matroska|mkv/.test(hint)) return 'mkv';
+        if (/mp4|m4v/.test(hint)) return 'mp4';
+        if (/quicktime|\bmov\b/.test(hint)) return 'mov';
+        if (/avi/.test(hint)) return 'avi';
+        return '';
+    }
+
+    /** True when the file is a Matroska container browsers cannot demux. */
+    isMkvSource(url, typeHint = '') {
+        return this.detectSourceContainer(url, typeHint) === 'mkv';
+    }
+
+    /** True for containers the browser <video> element can play directly. */
+    isBrowserPlayableSource(url, typeHint = '') {
+        const container = this.detectSourceContainer(url, typeHint);
+        return ['mp4', 'm4v', 'webm', 'm3u8', 'mov', 'ogv', 'ogg', '3gp', 'ts'].indexOf(container) !== -1;
+    }
+
+    /**
+     * Sort order preference inside one quality tier: browser-playable sources
+     * first, unknown containers in the middle, MKV last.
+     */
+    getSourceContainerPreference(src) {
+        if (!src) return 1;
+        if (this.isBrowserPlayableSource(src.url, src.type)) return 0;
+        if (this.isMkvSource(src.url, src.type)) return 2;
+        return 1;
+    }
+
+    /**
+     * Small container badge shown on each source row so the user knows before
+     * clicking whether the file plays in the browser or needs the app/download.
+     * Styling stays inline here (no style.css change): style.css is owned elsewhere.
+     */
+    getSourceContainerBadgeHtml(src) {
+        if (!src) return '';
+        const container = this.detectSourceContainer(src.url, src.type);
+        if (!container) return '';
+        const isMkv = container === 'mkv';
+        const isPlayable = this.isBrowserPlayableSource(src.url, src.type);
+        if (!isMkv && !isPlayable) return '';
+
+        const label = isMkv
+            ? 'MKV • فقط اپ/دانلود'
+            : `${container.toUpperCase()} • پخش در مرورگر`;
+        const cls = isMkv
+            ? 'source-container-badge source-container-badge--mkv'
+            : 'source-container-badge source-container-badge--playable';
+        const colors = isMkv
+            ? 'background: rgba(245, 158, 11, 0.18); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4);'
+            : 'background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4);';
+        const title = isMkv
+            ? 'این فایل Matroska است و در مرورگر وب پخش نمی‌شود؛ در اپلیکیشن یا با دانلود تماشا کنید'
+            : 'این فایل در مرورگر وب پخش می‌شود';
+        return `<span class="${cls}" title="${title}" style="${colors} padding: 0.15rem 0.5rem; border-radius: 6px; font-size: 0.72rem; font-weight: 700; white-space: nowrap; margin-right: 0.5rem;">${label}</span>`;
     }
 
     detectSourceQuality(text, url = '') {
@@ -3691,10 +3814,13 @@ class CinemaApp {
 
                     // Check duplicate URL or duplicate identical quality for the same audio type (prevent 2x 720p dubbing)
                     const exists = epObj.sources.some(s => s.url === src.url);
+                    // Same quality + audio is only a duplicate inside the SAME
+                    // container: keep a 1080p MP4 next to a 1080p MKV alternate.
                     const duplicateQualityExists = epObj.sources.some(s => 
                         s.quality === srcQuality && 
                         Boolean(s.isDubbed) === Boolean(isDubbed) && 
-                        Boolean(s.isSubbed) === Boolean(isSubbed)
+                        Boolean(s.isSubbed) === Boolean(isSubbed) &&
+                        this.detectSourceContainer(s.url, s.type) === this.detectSourceContainer(src.url, src.type)
                     );
                     if (!exists && !duplicateQualityExists) {
                         epObj.sources.push({
@@ -3737,7 +3863,8 @@ class CinemaApp {
                     if (rankA !== rankB) return rankA - rankB;
                     const priorityA = a.isSubbed ? 1 : (a.isDubbed ? 2 : 3);
                     const priorityB = b.isSubbed ? 1 : (b.isDubbed ? 2 : 3);
-                    return priorityA - priorityB;
+                    if (priorityA !== priorityB) return priorityA - priorityB;
+                    return this.getSourceContainerPreference(a) - this.getSourceContainerPreference(b);
                 });
             });
             season.episodes = sortedEpisodes;
@@ -3806,11 +3933,13 @@ class CinemaApp {
                     } else if (src.isSubbed) {
                         badgeHtml = '<span class="source-badge-subbed">💬 زیرنویس چسبیده</span>';
                     }
+                    const containerBadgeHtml = this.getSourceContainerBadgeHtml(src);
 
                     epItem.innerHTML = `
                         <div class="source-label">
                             <span style="color: var(--accent-gold);">🎬</span>
                             <span style="font-weight: 700;">${src.quality || 'کیفیت اصلی'}</span>
+                            ${containerBadgeHtml}
                             ${badgeHtml}
                         </div>
                         <div class="source-buttons">
@@ -3836,7 +3965,7 @@ class CinemaApp {
                             id: `${this.selectedMovie.id}_s${season.seasonNumber}_ep${ep.episodeNumber || epIdx + 1}`,
                             title: `${this.selectedMovie.title} - ${season.title} - ${ep.title}`
                         };
-                        window.mxPlayer.play(epMovie, url, quality, sources);
+                        window.mxPlayer.play(epMovie, url, quality, sources, src.type);
                     });
 
                     epItem.querySelector('.btn-copy').addEventListener('click', (e) => {
