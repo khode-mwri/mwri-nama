@@ -744,8 +744,10 @@ body.modal-open {
 }
 
 .badge-pill {
-    background: rgba(255, 255, 255, 0.15);
-    backdrop-filter: blur(10px);
+    /* Solid translucent chip instead of a blurred glass pill: readable over any
+       backdrop, and no per-element backdrop-filter cost on the hero. */
+    background: rgba(8, 10, 16, 0.66);
+    border: 1px solid rgba(255, 255, 255, 0.14);
     padding: 2px 10px;
     border-radius: var(--radius-full);
     font-size: 0.8rem;
@@ -1064,6 +1066,10 @@ body.modal-open {
 .media-row-section {
     margin-bottom: 2.75rem;
     position: relative;
+    /* Off-screen rows skip rendering until they approach the viewport (big win on
+       low-end Android WebView); `auto` remembers the real height once measured. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 420px;
 }
 
 .media-row-header {
@@ -1071,12 +1077,14 @@ body.modal-open {
     align-items: center;
     justify-content: space-between;
     margin-bottom: 1rem;
+    gap: 0.75rem;
 }
 
 .media-row-title-wrap {
     display: flex;
     align-items: center;
     gap: 0.6rem;
+    min-width: 0;
 }
 
 .media-row-title {
@@ -1251,16 +1259,28 @@ body.modal-open {
     border-radius: var(--radius-md);
     overflow: hidden;
     border: 1px solid var(--border-glass);
-    transition: var(--transition-normal);
+    transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
     cursor: pointer;
     display: flex;
     flex-direction: column;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 18px -12px rgba(0, 0, 0, 0.65);
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
 }
 
-.movie-card:hover {
-    transform: translateY(-6px);
-    border-color: rgba(229, 9, 20, 0.4);
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.6), 0 0 16px rgba(229, 9, 20, 0.15);
+/* Hover effects only where a real pointer exists — on touch screens a sticky
+   :hover after a tap looks like a stuck card. */
+@media (hover: hover) and (pointer: fine) {
+    .movie-card:hover {
+        transform: translateY(-6px);
+        border-color: rgba(229, 9, 20, 0.4);
+        box-shadow: 0 10px 24px rgba(0, 0, 0, 0.6), 0 0 16px rgba(229, 9, 20, 0.15);
+    }
+}
+
+.movie-card:active {
+    transform: scale(0.97);
+    border-color: rgba(229, 9, 20, 0.35);
 }
 
 .card-poster-wrap {
@@ -1275,28 +1295,43 @@ body.modal-open {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    background: #141724;
     transition: transform 0.35s ease;
+    animation: mwriCardPosterIn 0.32s ease both;
 }
 
-.movie-card:hover .card-poster {
-    transform: scale(1.04);
+@keyframes mwriCardPosterIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .movie-card:hover .card-poster {
+        transform: scale(1.04);
+    }
 }
 
 .card-rating-badge {
     position: absolute;
     top: 10px;
     right: 10px;
-    background: rgba(10, 12, 19, 0.85);
-    backdrop-filter: blur(8px);
+    /* No backdrop-filter here: home renders ~160 of these badges and 160 live
+       blur layers were the main scroll-FPS cost. A near-opaque solid reads the
+       same over any poster and costs nothing to composite. */
+    background: rgba(9, 11, 18, 0.92);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     border-radius: var(--radius-sm);
     padding: 3px 7px;
     display: flex;
     align-items: center;
     gap: 4px;
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     font-weight: 800;
+    line-height: 1.3;
     color: var(--accent-gold);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
 .card-type-tag {
@@ -1754,6 +1789,9 @@ body.modal-open {
 
 @media (max-width: 768px) {
     :root {
+        /* 64px is the reserved/documented chrome height (see test-detail-layout.mjs);
+           the polished bar renders 66px tall — the extra 2px is covered by the
+           footer's own 1.5rem padding, and the 76px native pill offset still clears it. */
         --mwri-nav-height: 64px;
     }
 }
@@ -3324,11 +3362,15 @@ html[data-mwri-native] {
     right: 0;
     left: 0;
     z-index: 90;
-    background: var(--bg-glass);
-    backdrop-filter: blur(20px);
-    border-top: 1px solid var(--border-glass);
-    height: 64px;
-    padding: 0 1rem;
+    background: rgba(10, 13, 21, 0.9);
+    -webkit-backdrop-filter: blur(20px) saturate(140%);
+    backdrop-filter: blur(20px) saturate(140%);
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    /* 66px content row + the device's home-indicator inset. box-sizing is border-box,
+       so the safe-area padding sits inside the extra height and the buttons keep 66px. */
+    height: 66px;
+    padding: 0 0.5rem;
+    box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.38);
 }
 
 @media (max-width: 768px) {
@@ -6155,4 +6197,626 @@ html[data-mwri-native] {
 @media (prefers-reduced-motion: reduce) {
     .card-skeleton,
     .skeleton-line { animation: none; }
+}
+
+/* ==========================================================================
+   Mobile UI polish (v9.5)
+   Touch-first header (ghost search + outlined «ورود» pill), icon-over-label
+   bottom navigation, one-line row headers, denser cards, compact hero, bottom
+   sheets and motion. Appended last so these rules win the cascade over the
+   earlier responsive blocks without disturbing the desktop styles above.
+   ========================================================================== */
+
+/* ---------- Global touch refinements ---------- */
+html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+}
+body {
+    /* Stops pull-to-refresh / rubber-band chaining in the Android WebView. */
+    overscroll-behavior-y: contain;
+}
+button,
+[role="button"],
+a {
+    -webkit-tap-highlight-color: transparent;
+}
+button {
+    touch-action: manipulation;
+}
+
+/* Subtle route / tab enter animation. app.js toggles inline display on these
+   blocks, and a CSS animation restarts whenever display:none becomes rendered. */
+@keyframes mwriViewIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+#main-browsing-area,
+#content-display-section,
+#genres-view,
+#user-lists-view,
+#movie-details-view {
+    animation: mwriViewIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Press feedback that does not rely on :hover (safe on touch) */
+.btn-primary:active,
+.btn-secondary:active,
+.user-badge-btn:active {
+    transform: scale(0.97);
+}
+
+@media (max-width: 768px) {
+    /* ---------- Header: 44px ghost search circle + outlined «ورود» pill ---------- */
+    .site-header {
+        background: rgba(10, 13, 21, 0.86);
+    }
+    .nav-inner {
+        height: 58px;
+        gap: 0.45rem;
+    }
+    .logo-link {
+        padding: 0.2rem 0.15rem;
+    }
+    .search-wrapper {
+        flex: 0 0 auto;
+        margin-inline-start: auto;
+    }
+    .search-trigger-btn {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        padding: 0;
+        justify-content: center;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.055);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        box-shadow: none;
+        color: var(--text-primary);
+    }
+    .search-trigger-btn:hover {
+        background: rgba(255, 255, 255, 0.09);
+        border-color: rgba(255, 255, 255, 0.16);
+        box-shadow: none;
+        transform: none;
+    }
+    .search-trigger-icon {
+        color: var(--text-primary);
+    }
+    .search-trigger-icon svg {
+        width: 20px;
+        height: 20px;
+    }
+    .user-action-area {
+        gap: 0.45rem;
+        flex-shrink: 0;
+    }
+    .user-action-area #open-auth-btn {
+        width: auto;
+        height: 44px;
+        min-height: 44px;
+        padding: 0 0.95rem;
+        border-radius: var(--radius-full);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.38rem;
+        background: rgba(229, 9, 20, 0.12);
+        border: 1px solid rgba(229, 9, 20, 0.42);
+        color: #ff8087;
+        font-size: 0.84rem;
+        font-weight: 700;
+        line-height: 1;
+        white-space: nowrap;
+        box-shadow: none;
+        flex-shrink: 0;
+    }
+    .user-action-area #open-auth-btn:hover {
+        background: rgba(229, 9, 20, 0.18);
+        box-shadow: none;
+        transform: none;
+    }
+    .user-action-area #open-auth-btn:active {
+        transform: scale(0.97);
+        background: rgba(229, 9, 20, 0.24);
+    }
+    .user-action-area #open-auth-btn svg {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+    }
+    /* «ورود / ثبت‌نام» stays on desktop; phones/tablets only need «ورود». */
+    .user-action-area #open-auth-btn .auth-btn-label-extra {
+        display: none;
+    }
+    .user-action-area #open-auth-btn .auth-btn-label {
+        display: inline;
+        line-height: 1;
+    }
+    #user-menu-btn {
+        height: 44px;
+        max-width: 150px;
+        padding: 0.2rem 0.45rem;
+        gap: 0.4rem;
+        background: rgba(255, 255, 255, 0.05);
+    }
+    #user-menu-btn #user-display-email {
+        max-width: 82px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 0.76rem;
+    }
+    .user-avatar {
+        width: 30px;
+        height: 30px;
+    }
+    /* Expanded search overlay: keep 44px controls on touch */
+    .search-wrapper.active .search-input {
+        height: 44px;
+    }
+    .search-wrapper.active .search-close-btn {
+        width: 36px;
+        height: 36px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    /* ---------- Bottom navigation: icon over label, 5 equal tabs ---------- */
+    .mobile-bottom-nav {
+        display: flex;
+        align-items: stretch;
+        justify-content: space-between;
+        gap: 2px;
+        height: calc(66px + env(safe-area-inset-bottom, 0px));
+        padding: 0 6px env(safe-area-inset-bottom, 0px);
+    }
+    .mobile-bottom-nav .nav-btn {
+        position: relative;
+        flex: 1 1 0;
+        min-width: 0;
+        min-height: 52px;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        padding: 10px 2px 6px;
+        border: 0;
+        border-radius: 14px;
+        background: transparent;
+        color: #8f97b0;
+        font-family: var(--font-family);
+        font-size: 0.6875rem; /* 11px */
+        font-weight: 600;
+        line-height: 1.25;
+        white-space: nowrap;
+        box-shadow: none;
+        transition: color 0.2s ease, background-color 0.2s ease;
+    }
+    .mobile-bottom-nav .nav-btn svg {
+        width: 22px;
+        height: 22px;
+        flex-shrink: 0;
+        transition: transform 0.2s ease;
+    }
+    .mobile-bottom-nav .nav-btn .nav-btn-label {
+        display: block;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .mobile-bottom-nav .nav-btn:hover {
+        color: #b8c0d6;
+        background: rgba(255, 255, 255, 0.04);
+        border: 0;
+        box-shadow: none;
+        transform: none;
+    }
+    .mobile-bottom-nav .nav-btn.active {
+        color: #ff5b64;
+        background: linear-gradient(180deg, rgba(229, 9, 20, 0.17), rgba(229, 9, 20, 0.02) 82%);
+        border: 0;
+        box-shadow: none;
+    }
+    .mobile-bottom-nav .nav-btn.active::before {
+        content: '';
+        position: absolute;
+        top: 4px;
+        left: 50%;
+        width: 18px;
+        height: 3px;
+        transform: translateX(-50%);
+        border-radius: var(--radius-full);
+        background: var(--accent-red);
+        box-shadow: 0 0 10px rgba(229, 9, 20, 0.7);
+    }
+    .mobile-bottom-nav .nav-btn.active svg {
+        transform: translateY(-1px);
+        filter: drop-shadow(0 2px 6px rgba(229, 9, 20, 0.35));
+    }
+    .mobile-bottom-nav .nav-btn:active {
+        background: rgba(255, 255, 255, 0.06);
+        transform: none;
+    }
+    .mobile-bottom-nav .nav-btn:active svg {
+        transform: scale(0.88);
+    }
+
+    /* ---------- Section / row headers: one line, emoji kept inline ---------- */
+    .media-row-section {
+        margin-bottom: 1.7rem;
+        contain-intrinsic-size: auto 336px;
+    }
+    .media-row-header {
+        margin-bottom: 0.2rem;
+        gap: 0.4rem;
+    }
+    .media-row-title-wrap {
+        flex: 1 1 auto;
+        min-width: 0;
+        gap: 0.3rem;
+    }
+    .media-row-title {
+        display: block;
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: 100%;
+        font-size: 1.12rem;
+        font-weight: 800;
+        line-height: 1.7;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .media-row-icon {
+        display: inline-block;
+        margin-inline-end: 0.28rem;
+        font-size: 1.02rem;
+        line-height: 1;
+        vertical-align: -1px;
+    }
+    .media-row-more-btn {
+        flex: 0 0 auto;
+        min-height: 44px;
+        /* Keeps a 44px hit area without inflating the header row */
+        margin-block: -7px;
+        padding: 0 0.2rem 0 0.45rem;
+        gap: 0;
+        font-size: 0.76rem;
+        font-weight: 700;
+        color: #a5aec6;
+        white-space: nowrap;
+    }
+    .media-row-more-btn svg {
+        width: 15px;
+        height: 15px;
+        opacity: 0.8;
+    }
+    .media-row-more-btn:hover {
+        transform: none;
+        color: var(--accent-red);
+    }
+    .media-row-scroller {
+        gap: 0.75rem;
+        padding: 0.2rem 0.2rem 0.65rem;
+        scroll-padding-inline-start: 0.2rem;
+        scroll-snap-type: x mandatory;
+        overscroll-behavior-x: contain;
+    }
+
+    /* ---------- Cards: tighter body, softer badges, 14px radius preserved ---------- */
+    .card-body {
+        padding: 0.55rem 0.55rem 0.6rem;
+    }
+    .card-title {
+        font-size: 0.86rem;
+        line-height: 1.5;
+        margin-bottom: 0.1rem;
+    }
+    .card-subtitle-fa,
+    .card-subtitle-en {
+        font-size: 0.7rem;
+        margin-bottom: 0.25rem;
+    }
+    .card-meta {
+        font-size: 0.7rem;
+    }
+    .card-type-tag {
+        top: 7px;
+        left: 7px;
+        padding: 1px 6px;
+        border-radius: 6px;
+        font-size: 0.62rem;
+        font-weight: 700;
+        background: rgba(9, 11, 18, 0.82);
+        color: #ffd7d9;
+        border: 1px solid rgba(229, 9, 20, 0.4);
+    }
+    .card-rating-badge {
+        top: 7px;
+        right: 7px;
+        padding: 2px 6px;
+        gap: 3px;
+        border-radius: 7px;
+        font-size: 0.7rem;
+    }
+    .cards-grid {
+        grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+        gap: 0.7rem;
+    }
+    .cards-grid .movie-card {
+        min-width: 0;
+    }
+
+    /* ---------- Hero: shorter so the first row peeks in sooner ---------- */
+    .hero-banner {
+        height: 400px;
+        padding: 1.35rem;
+        margin: 1rem 0 1.75rem;
+        border-radius: 18px;
+        box-shadow: 0 16px 36px -22px rgba(0, 0, 0, 0.75);
+    }
+    .hero-content {
+        max-width: 100%;
+    }
+    .hero-title {
+        font-size: 1.7rem;
+        min-height: 0;
+    }
+    .hero-main-title {
+        font-size: clamp(1.65rem, 4.6vw + 0.6rem, 2.1rem);
+    }
+    .hero-desc {
+        min-height: 0;
+        -webkit-line-clamp: 2;
+        font-size: 0.88rem;
+        line-height: 1.6;
+        color: #c3c9d9;
+        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
+    }
+    .hero-badges {
+        gap: 0.45rem;
+        margin-bottom: 0.55rem;
+    }
+    .hero-badges .badge-imdb {
+        font-size: 0.78rem;
+        padding: 2px 7px;
+        border-radius: 6px;
+    }
+    .hero-badges .badge-pill {
+        font-size: 0.72rem;
+        padding: 2px 8px;
+    }
+    .hero-actions .btn-secondary {
+        background: rgba(10, 13, 21, 0.55);
+        border-color: rgba(255, 255, 255, 0.16);
+    }
+    .hero-slider-dots {
+        margin-top: 0.6rem;
+        gap: 2px;
+    }
+    .hero-dot {
+        flex: 1 1 0;
+        min-width: 0;
+        min-height: 32px;
+        max-width: 28px;
+    }
+    .hero-dot::after {
+        width: 6px;
+        height: 6px;
+        background: rgba(255, 255, 255, 0.4);
+    }
+    .hero-dot.active::after {
+        width: 18px;
+        height: 6px;
+        box-shadow: 0 0 8px rgba(229, 9, 20, 0.65);
+    }
+    .genre-pill {
+        min-height: 38px;
+    }
+    .genre-pill:active {
+        transform: scale(0.97);
+    }
+
+    /* ---------- Modals become bottom sheets ---------- */
+    .modal-backdrop {
+        align-items: flex-end;
+        padding: 0;
+        background: rgba(4, 6, 10, 0.8);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+    .modal-backdrop .modal-card {
+        width: 100%;
+        max-width: 100%;
+        max-height: 90dvh;
+        margin: 0 auto;
+        border-radius: 22px 22px 0 0;
+        border-bottom: 0;
+        transform: translateY(28px);
+        transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+        padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+        box-shadow: 0 -18px 50px rgba(0, 0, 0, 0.65);
+    }
+    .modal-backdrop.active .modal-card {
+        transform: translateY(0);
+    }
+    .modal-backdrop .auth-card::before,
+    .modal-backdrop .profile-card::before,
+    .modal-backdrop .subscription-card::before,
+    .modal-backdrop .admin-card::before {
+        content: '';
+        display: block;
+        width: 38px;
+        height: 4px;
+        margin: 8px auto 2px;
+        border-radius: var(--radius-full);
+        background: rgba(255, 255, 255, 0.22);
+    }
+    .modal-close-btn {
+        top: 0.85rem;
+        left: 0.85rem;
+        width: 40px;
+        height: 40px;
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+        background: rgba(10, 12, 19, 0.86);
+    }
+}
+
+@media (max-width: 480px) {
+    /* Denser 3-up poster grid on phones */
+    .cards-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+    }
+    .card-body {
+        padding: 0.45rem 0.45rem 0.5rem;
+    }
+    .card-title {
+        font-size: 0.8rem;
+    }
+    .card-meta {
+        font-size: 0.66rem;
+    }
+    .card-type-tag {
+        top: 6px;
+        left: 6px;
+        padding: 1px 5px;
+        font-size: 0.58rem;
+    }
+    .card-rating-badge {
+        top: 6px;
+        right: 6px;
+        padding: 1px 5px;
+        font-size: 0.64rem;
+    }
+    .hero-banner {
+        height: 356px;
+        padding: 1.1rem 1.15rem;
+        margin: 0.85rem 0 1.5rem;
+    }
+    .hero-title {
+        font-size: 1.6rem;
+    }
+    .hero-main-title {
+        font-size: clamp(1.5rem, 6.4vw, 1.85rem);
+    }
+    .hero-desc {
+        font-size: 0.82rem;
+        margin-bottom: 0.7rem;
+    }
+    .hero-actions {
+        gap: 0.35rem;
+    }
+    .hero-actions .btn-primary,
+    .hero-actions .btn-secondary {
+        min-height: 36px;
+        padding: 0.42rem 0.6rem;
+        font-size: 0.78rem;
+    }
+    .hero-actions .btn-primary svg,
+    .hero-actions .btn-secondary svg {
+        width: 16px;
+        height: 16px;
+    }
+    .media-row-title {
+        font-size: 1.05rem;
+    }
+    .media-row-section {
+        margin-bottom: 1.45rem;
+        contain-intrinsic-size: auto 312px;
+    }
+    .site-header {
+        padding: 0.3rem 0.5rem;
+    }
+}
+
+/* Short landscape phones: keep the icon-over-label nav usable without eating the viewport */
+@media (max-width: 768px) and (max-height: 550px) and (orientation: landscape) {
+    .mobile-bottom-nav {
+        height: calc(52px + env(safe-area-inset-bottom, 0px)) !important;
+        padding: 0 6px env(safe-area-inset-bottom, 0px) !important;
+    }
+    .mobile-bottom-nav .nav-btn {
+        min-height: 44px;
+        padding: 5px 2px 3px !important;
+        gap: 1px;
+        font-size: 0.625rem !important;
+    }
+    .mobile-bottom-nav .nav-btn svg {
+        width: 18px !important;
+        height: 18px !important;
+    }
+    #mwri-free-bar {
+        bottom: calc(60px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+    .hero-banner {
+        height: 300px !important;
+    }
+}
+
+/* Touch screens: keep desktop-style :hover states from sticking after a tap */
+@media (hover: none) {
+    .hero-banner:hover .hero-main-title,
+    .hero-banner:hover .hero-title {
+        color: inherit;
+    }
+    .btn-primary:hover {
+        transform: none;
+        box-shadow: none;
+    }
+    .genre-pill:hover:not(.active) {
+        background: var(--bg-surface);
+        color: var(--text-secondary);
+        border-color: var(--border-glass);
+        box-shadow: none;
+    }
+    .media-row-more-btn:hover {
+        transform: none;
+    }
+    .modal-close-btn:hover {
+        transform: none;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+    #main-browsing-area,
+    #content-display-section,
+    #genres-view,
+    #user-lists-view,
+    #movie-details-view,
+    .card-poster {
+        animation: none !important;
+    }
+    .movie-card,
+    .card-poster,
+    .btn-primary,
+    .btn-secondary,
+    .user-badge-btn,
+    .modal-card,
+    .mobile-bottom-nav .nav-btn,
+    .mobile-bottom-nav .nav-btn svg,
+    .media-row-scroller {
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+    .movie-card:hover,
+    .movie-card:active,
+    .btn-primary:active,
+    .btn-secondary:active,
+    .user-badge-btn:active {
+        transform: none !important;
+    }
+    .mobile-bottom-nav .nav-btn.active svg,
+    .mobile-bottom-nav .nav-btn:active svg {
+        transform: none !important;
+    }
 }

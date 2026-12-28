@@ -34,21 +34,32 @@
   var ROWS = '.source-item, .mx-sub-quality-item';
   var LINKS = 'a[href], [data-url]';
 
-  /* z-index:95 above .mobile-bottom-nav(90, style.css:3188), below .modal-backdrop(1000, style.css:1659) */
+  /* z-index:95 above .mobile-bottom-nav(90, style.css:3188), below .modal-backdrop(1000, style.css:1659).
+     Compact single-line pill. On phones it floats 8px above the 66px bottom nav; the body gets
+     .mwri-free-bar-visible (padding-bottom) so the footer can still scroll clear of the bar. */
   var CSS =
-    '#mwri-free-bar{position:fixed;left:0;right:0;bottom:0;z-index:95;padding:6px 30px calc(6px + env(safe-area-inset-bottom));' +
-    'direction:rtl;font-size:12px;font-weight:700;color:#fff;text-align:center;cursor:pointer;background:#0b0d12;' +
-    'background-image:linear-gradient(90deg,#7a0a10,#E50914 52%,#7a0a10)}' +
-    '#mwri-free-bar .mwri-free-bar-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
-    '#mwri-free-bar .mwri-free-bar-close{position:absolute;left:4px;top:50%;transform:translateY(-50%);width:22px;height:22px;' +
-    'padding:0;border:0;border-radius:50%;background:rgba(0,0,0,.3);color:#fff;font-size:11px;line-height:1;cursor:pointer}' +
-    '@media(max-width:768px){#mwri-free-bar{bottom:64px}}' + /* clear the 64px mobile bottom nav */
-    /* narrow phones: the 77-code-point message never fits one line, so wrap it to two
-       clamped lines instead of clipping the tail behind an ellipsis */
-    '@media(max-width:480px){#mwri-free-bar .mwri-free-bar-text{white-space:normal;overflow:hidden;' +
-    'text-overflow:clip;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;' +
-    'line-height:1.5;max-height:3em}}' +
-    '#mwri-free-bar .mwri-free-bar-text:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:4px}' +
+    '#mwri-free-bar{position:fixed;left:0;right:0;bottom:0;z-index:95;display:flex;align-items:center;gap:8px;min-height:44px;' +
+    'padding:5px 14px calc(5px + env(safe-area-inset-bottom,0px));direction:rtl;font-size:12.5px;font-weight:600;line-height:1.5;' +
+    'color:#fff;text-align:right;cursor:pointer;background:#160b10;background-image:linear-gradient(90deg,#5a0a10,#c90812 50%,#5a0a10)}' +
+    '#mwri-free-bar .mwri-free-bar-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+    '#mwri-free-bar .mwri-free-bar-cta{display:none;align-items:center;justify-content:center;flex:0 0 auto;height:32px;padding:0 14px;' +
+    'border:0;border-radius:999px;background:#fff;color:#b20710;font-family:inherit;font-size:12.5px;font-weight:800;line-height:1;' +
+    'white-space:nowrap;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25);touch-action:manipulation}' +
+    '#mwri-free-bar[data-mwri-free-guest="1"] .mwri-free-bar-cta{display:inline-flex}' +
+    '#mwri-free-bar .mwri-free-bar-close{flex:0 0 auto;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:rgba(0,0,0,.32);' +
+    'color:#fff;font-family:inherit;font-size:15px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;' +
+    'touch-action:manipulation;transition:transform .15s ease,background-color .15s ease}' +
+    '#mwri-free-bar .mwri-free-bar-close:active{transform:scale(.94)}' +
+    'body.mwri-free-bar-visible{padding-bottom:66px}' +
+    '@media(hover:hover){#mwri-free-bar .mwri-free-bar-close:hover{background:rgba(255,255,255,.18)}}' +
+    '@media(max-width:768px){' +
+    '#mwri-free-bar{left:10px;right:10px;bottom:calc(74px + env(safe-area-inset-bottom,0px));min-height:46px;padding:6px 12px;border-radius:14px;' +
+    'background:rgba(18,12,18,.96);background-image:linear-gradient(135deg,rgba(40,14,20,.98),rgba(15,13,20,.98));' +
+    'border:1px solid rgba(229,9,20,.38);box-shadow:0 10px 28px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.05)}' +
+    'body.mwri-free-bar-visible{padding-bottom:64px}' +
+    '}' +
+    '@media(max-width:360px){#mwri-free-bar{font-size:12px;padding:6px 10px}#mwri-free-bar .mwri-free-bar-cta{padding:0 11px}}' +
+    '#mwri-free-bar .mwri-free-bar-text:focus-visible,#mwri-free-bar .mwri-free-bar-cta:focus-visible,#mwri-free-bar .mwri-free-bar-close:focus-visible{outline:2px solid #fff;outline-offset:2px;border-radius:6px}' +
     '.mwri-screener-badge{display:inline-block;margin:0 6px;padding:1px 6px;border-radius:6px;font-size:11px;font-weight:700;' +
     'white-space:nowrap;color:#ffd9c7;background:rgba(229,9,20,.18);border:1px solid rgba(255,103,31,.6)}' +
     'body.mwri-free-active #sub-pay-online-btn,body.mwri-free-active #sub-checkout-actions,' +
@@ -126,6 +137,7 @@
     if (barEl && barEl.parentNode) barEl.parentNode.removeChild(barEl);
     barEl = null;
     barText = null;
+    if (document.body && document.body.classList) document.body.classList.remove('mwri-free-bar-visible');
   }
   /* movie list: index.html:294 #home-rows-container, index.html:320 #content-display-section */
   function scrollToMovies() {
@@ -211,6 +223,18 @@
         barAction();
       }
     });
+    /* guest-only «ورود» pill: shown by the CSS rule on [data-mwri-free-guest="1"]
+       (toggled in syncBar); members only see the campaign text. The click opens the
+       login modal for guests via the same barAction() the bar itself uses. */
+    var cta = document.createElement('button');
+    cta.type = 'button';
+    cta.className = 'mwri-free-bar-cta';
+    cta.textContent = 'ورود';
+    cta.setAttribute('aria-label', 'ورود یا ثبت‌نام');
+    cta.addEventListener('click', function (ev) {
+      if (ev && ev.stopPropagation) ev.stopPropagation();
+      barAction();
+    });
     var close = document.createElement('button');
     close.type = 'button';
     close.className = 'mwri-free-bar-close';
@@ -223,8 +247,10 @@
     });
     bar.addEventListener('click', barAction);
     bar.appendChild(text);
+    bar.appendChild(cta);
     bar.appendChild(close);
     document.body.appendChild(bar);
+    if (document.body.classList) document.body.classList.add('mwri-free-bar-visible');
     barEl = bar;
     barText = text;
     syncBar();
@@ -448,7 +474,10 @@
       removeBar();
       if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl);
       var body = document.body;
-      if (body) body.className = String(body.className || '').replace(/\bmwri-free-active\b/g, '');
+      if (body) {
+        body.className = String(body.className || '').replace(/\bmwri-free-active\b/g, '');
+        if (body.classList) body.classList.remove('mwri-free-bar-visible');
+      }
       var badges = $('[data-mwri-screener-badge]');
       for (var i = 0; i < badges.length; i++) if (badges[i].parentNode) badges[i].parentNode.removeChild(badges[i]);
       var ctas = $('[data-mwri-free-cta]');

@@ -51,6 +51,13 @@ class CinemaApp {
         this.isPreloadingFeeds = false;
         this.isLoadingMore = false;
         this.heroResolving = false;
+        // Hero auto-rotate is paused while the hero is off screen / the page is hidden.
+        this.heroAutoPlayPaused = false;
+        this.heroAutoPlayGuardsBound = false;
+        this.heroObserver = null;
+        this._heroResizeTimer = null;
+        // Measured real-card box for the row skeletons (see measureRowCardGeometry).
+        this._rowCardGeometry = null;
         this.authMode = 'login';
         this.signupWithGmail = false;
         this.loginWithOtp = false;
@@ -162,6 +169,21 @@ class CinemaApp {
             return url;
         }
         return url;
+    }
+
+    /**
+     * Right-size a TMDB backdrop for the screen it will be painted on.
+     * `/api/tmdb-backdrop` (and the posters cache) hand out the w1280 master
+     * (~150 KB), which is wasteful on a 390px phone whose hero is ~360px wide:
+     * w780 covers it even at 2x DPR at roughly half the bytes. Desktop keeps
+     * w1280. Any non-TMDB URL (or a URL without the `/t/p/` size segment) is
+     * returned untouched.
+     */
+    pickBackdropUrl(url) {
+        if (!url || typeof url !== 'string') return url;
+        const narrow = typeof window !== 'undefined' && (window.innerWidth || 0) <= 1024;
+        const size = narrow ? 'w780' : 'w1280';
+        return url.replace(/\/t\/p\/(?:w\d+|original)\//, `/t/p/${size}/`);
     }
 
     /**
@@ -382,14 +404,20 @@ class CinemaApp {
     }
 
     async init() {
+        // The splash is an intro, never a data gate: fade it out on the very first
+        // tick so the shell that is already in the document (header + hero + row
+        // skeletons) is what the user sees while the feed requests are in flight.
+        // hideSplashScreen() is idempotent, so the later calls are harmless.
+        this.hideSplashScreen();
+
         // Invalidate old session cache on version upgrade
         const CURRENT_VERSION = '5.3';
-        if (localStorage.getItem('mwri_app_version') !== CURRENT_VERSION) {
-            try {
+        try {
+            if (localStorage.getItem('mwri_app_version') !== CURRENT_VERSION) {
                 sessionStorage.clear();
                 localStorage.setItem('mwri_app_version', CURRENT_VERSION);
-            } catch (e) {}
-        }
+            }
+        } catch (e) {}
 
         // Initialize Trailer Manager
         window.trailerManager.init();
@@ -400,7 +428,8 @@ class CinemaApp {
         // Check Auth Status & Update Header UI
         this.updateAuthUI();
 
-        // Fallback to ensure splash screen doesn't get stuck if network is slow
+        // Safety net: even if something above threw before the first call, the
+        // splash must never get stuck.
         setTimeout(() => this.hideSplashScreen(), 700);
 
         // Paint first, fetch in parallel. This used to await loadGenres() and only
@@ -1122,7 +1151,12 @@ class CinemaApp {
         const homeRowsContainer = document.getElementById('home-rows-container');
         if (this.currentRoute && homeRowsContainer && ['home', 'movies', 'series'].includes(this.currentRoute)) {
             const hasRealRows = homeRowsContainer.querySelectorAll('.media-row-section').length > 0;
-            if (hasRealRows) {
+            // Rows below the first screenful are still skeletons (lazy). Caching
+            // them would restore placeholders that nothing is left to fill, so
+            // skip the cache in that case; the next visit simply re-renders and
+            // paints the already-fetched rows from the API cache at once.
+            const hasPendingRows = Boolean(homeRowsContainer.querySelector('[data-row-skeleton]'));
+            if (hasRealRows && !hasPendingRows) {
                 this.feedDomCache[this.currentRoute] = Array.from(homeRowsContainer.children);
             }
         }
@@ -1338,7 +1372,11 @@ class CinemaApp {
                 title: '250 فیلم برتر تاریخ سینما (IMDb Top 250)',
                 icon: '🏆',
                 type: 'movie',
-                fetcher: () => window.cinemaApi.getTop250(0, 18),
+                // Same URL as the hero's first Top-250 page (count=30), so the two
+                // share one request via the API in-flight cache; the row still shows
+                // the first 18 cards like every other home row.
+                fetcher: () => Promise.resolve(window.cinemaApi.getTop250(0, 30))
+                    .then(list => (Array.isArray(list) ? list.slice(0, 18) : [])),
                 onMore: () => this.navigate('top250')
             },
             {
@@ -1447,7 +1485,8 @@ class CinemaApp {
                 title: '250 فیلم برتر تاریخ سینما (IMDb Top 250)',
                 icon: '🏆',
                 type: 'movie',
-                fetcher: () => window.cinemaApi.getTop250(0, 18),
+                fetcher: () => Promise.resolve(window.cinemaApi.getTop250(0, 30))
+                    .then(list => (Array.isArray(list) ? list.slice(0, 18) : [])),
                 onMore: () => this.selectGenre(32, '250 فیلم برتر')
             }
         ];
@@ -1524,6 +1563,12 @@ class CinemaApp {
 
     /**
      * Preload all other feeds in background right after Home loads
+     *
+     * Deliberately NO LONGER called from renderCategoryRows(): fetching the full
+     * movies + series row sets (16 more /api/proxy requests) on the first home
+     * load tripled the cold fan-out and queued behind the concurrency limiter,
+     * delaying the rows the user can actually see. Feeds now render on demand
+     * with skeletons + lazy rows; the API cache keeps tab switches fast.
      */
     async preloadBackgroundFeeds() {
         if (this.isPreloadingFeeds) return;
@@ -1607,7 +1652,12 @@ class CinemaApp {
      */
     async renderCategoryRows(container, rowConfigs, isHome = false) {
         try {
-            const priorityCount = Math.min(3, rowConfigs.length);
+            const totalRows = rowConfigs.length;
+            // Only the first screenful is requested eagerly. Every other row keeps
+            // its skeleton until that skeleton approaches the viewport, so a cold
+            // home load no longer fires all 9 row requests (plus the 16 background
+            // preload requests) before the first row has even painted.
+            const eagerCount = Math.min(3, totalRows);
 
             // Hero banner: curated «most famous» titles (newest releases only as a
             // fallback). Row 0 is the newest-movies feed; it is fetched once here
@@ -1625,17 +1675,34 @@ class CinemaApp {
                 container.style.minHeight = `${currentHeight}px`;
             }
 
-            container.innerHTML = this.buildRowSkeletons(priorityCount);
+            // A new render supersedes any lazy rows still pending from the previous
+            // feed: stale fetches must not paint into the new DOM.
+            container._rowRenderToken = (container._rowRenderToken || 0) + 1;
+            const renderToken = container._rowRenderToken;
+            if (container._rowObserver) {
+                try { container._rowObserver.disconnect(); } catch (e) {}
+                container._rowObserver = null;
+            }
+
+            // Skeletons for every row (not just the eager ones), so the page has its
+            // full shape immediately and the lazy rows have a section to observe.
+            container.innerHTML = this.buildRowSkeletons(rowConfigs);
 
             const paintRow = (index, rawItems) => {
+                if (container._rowRenderToken !== renderToken) return;
                 const config = rowConfigs[index];
                 if (!config) return;
                 const items = this.cleanItems(rawItems || [])
                     .map(item => ({ ...item, type: config.type || 'movie' }));
-                if (items.length === 0) return;
+                const skeleton = container.querySelector(`[data-row-skeleton="${index}"]`);
+                if (items.length === 0) {
+                    // Never leave a placeholder shimmering forever for a row that
+                    // resolved to nothing (empty or failed request).
+                    if (skeleton) skeleton.remove();
+                    return;
+                }
                 const row = this.renderMediaRowNode(config, items);
                 if (!row) return;
-                const skeleton = container.querySelector(`[data-row-skeleton="${index}"]`);
                 if (skeleton) {
                     skeleton.replaceWith(row);
                 } else {
@@ -1643,32 +1710,78 @@ class CinemaApp {
                 }
             };
 
-            for (let i = 0; i < priorityCount; i++) {
-                const promise = (i === 0 && latestMovies) ? latestMovies : rowConfigs[i].fetcher();
+            const requested = new Set();
+            const loadRow = (index, preloaded) => {
+                if (requested.has(index)) return;
+                const config = rowConfigs[index];
+                if (!config) return;
+                requested.add(index);
+                const promise = preloaded || config.fetcher();
                 // One slow request must never hide the rows that are already ready.
-                promise.then(raw => paintRow(i, raw)).catch(() => {});
+                Promise.resolve(promise)
+                    .then(raw => paintRow(index, raw))
+                    .catch(err => console.warn('Row fetch failed:', config.title, err));
+            };
 
+            for (let i = 0; i < eagerCount; i++) {
+                loadRow(i, (i === 0 && latestMovies) ? latestMovies : null);
             }
 
             // Smoothly release explicit pixel min-height to CSS
             requestAnimationFrame(() => {
-                container.style.minHeight = '';
+                if (container._rowRenderToken === renderToken) container.style.minHeight = '';
             });
 
             if (isHome) {
                 this.hideSplashScreen();
-                this.preloadBackgroundFeeds();
             }
 
-            for (let i = priorityCount; i < rowConfigs.length; i++) {
-                const config = rowConfigs[i];
-                config.fetcher().then(rawItems => {
-                    const cleaned = this.cleanItems(rawItems || []);
-                    const items = cleaned.map(item => ({ ...item, type: config.type || 'movie' }));
-                    if (items.length > 0) {
-                        this.renderMediaRow(container, config, items);
+            if (totalRows > eagerCount) {
+                const IO = (typeof window !== 'undefined' && typeof window.IntersectionObserver === 'function')
+                    ? window.IntersectionObserver
+                    : null;
+                if (IO) {
+                    try {
+                        // Start a row about one screen early so its cards are painted
+                        // by the time the user scrolls to it.
+                        const rootMargin = `${Math.round((window.innerHeight || 800) * 0.9)}px 0px`;
+                        const observer = new IO((entries) => {
+                            if (container._rowRenderToken !== renderToken) {
+                                try { observer.disconnect(); } catch (e) {}
+                                return;
+                            }
+                            for (const entry of entries) {
+                                if (!entry.isIntersecting) continue;
+                                const target = entry.target;
+                                const idx = parseInt(
+                                    target && target.getAttribute ? target.getAttribute('data-row-lazy') : '',
+                                    10
+                                );
+                                try { observer.unobserve(target); } catch (e) {}
+                                if (!isNaN(idx)) loadRow(idx);
+                            }
+                        }, { root: null, rootMargin, threshold: 0 });
+                        container._rowObserver = observer;
+                        for (let i = eagerCount; i < totalRows; i++) {
+                            const skeleton = container.querySelector(`[data-row-skeleton="${i}"]`);
+                            if (!skeleton) {
+                                // No placeholder to observe (should not happen): fetch now
+                                // rather than leave a hole.
+                                loadRow(i);
+                                continue;
+                            }
+                            skeleton.setAttribute('data-row-lazy', String(i));
+                            observer.observe(skeleton);
+                        }
+                    } catch (e) {
+                        for (let i = eagerCount; i < totalRows; i++) loadRow(i);
                     }
-                }).catch(err => console.warn('Row fetch failed:', config.title, err));
+                } else {
+                    // No IntersectionObserver (old WebView / test harness): fall back
+                    // to the previous eager behaviour. The concurrency limiter in
+                    // js/api.js still keeps the fan-out bounded.
+                    for (let i = eagerCount; i < totalRows; i++) loadRow(i);
+                }
             }
         } catch (error) {
             console.error('Failed to load home feed rows:', error);
@@ -1680,18 +1793,144 @@ class CinemaApp {
     /**
      * Lightweight placeholders shown while the first rows are still in flight, so a
      * slow (or blocked) request never leaves the screen on a «loading» line.
+     *
+     * Geometry matches a real row so swapping skeleton → row moves nothing (the
+     * mobile audit measured 265px placeholders against 330px real cards, which is
+     * where the hero/row layout shift came from):
+     *   - the header reuses the real .media-row-header/.media-row-title markup
+     *     with the real title text kept transparent over its shimmer, and an
+     *     invisible copy of the «مشاهده همه» button, so wrapping and the button's
+     *     36px tap-target give exactly the height a real header takes;
+     *   - each card gets the measured real-card width/height as inline styles
+     *     (measureRowCardGeometry), with a poster block and three body lines drawn
+     *     inside that box. Nothing here depends on new CSS: style.css is owned by
+     *     another change in flight.
      */
-    buildRowSkeletons(count) {
+    buildRowSkeletons(rowConfigs) {
+        const configs = Array.isArray(rowConfigs)
+            ? rowConfigs
+            : new Array(Math.max(0, Number(rowConfigs) || 0)).fill(null);
+        const geom = this.measureRowCardGeometry();
+        const mobile = typeof window !== 'undefined' && (window.innerWidth || 0) <= 768;
+        const cardWidth = geom ? geom.width : (mobile ? 140 : 175);
+        const cardHeight = geom ? geom.height : (mobile ? 313 : 362);
+        const posterHeight = Math.max(0, Math.round((cardWidth - 2) * 1.5));
+        const bodyHeight = Math.max(0, cardHeight - 2 - posterHeight);
+        const titleLine = Math.max(9, Math.min(18, Math.round(bodyHeight * 0.16)));
+        const subLine = Math.max(7, Math.round(titleLine * 0.72));
+        const cardStyle = `flex:0 0 ${cardWidth}px;width:${cardWidth}px;min-width:${cardWidth}px;max-width:${cardWidth}px;` +
+            `height:${cardHeight}px;aspect-ratio:auto;display:flex;flex-direction:column;overflow:hidden;` +
+            'border-radius:var(--radius-md);border:1px solid var(--border-glass);background:var(--bg-surface);animation:none;';
+        const posterStyle = `height:${posterHeight}px;width:100%;flex:0 0 auto;border-radius:0;`;
+        const lineStyle = (h, width, margin) => `height:${h}px;width:${width};margin:${margin};flex:0 0 auto;border-radius:6px;`;
+
         let html = '';
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < configs.length; i++) {
+            const config = configs[i] || {};
+            const title = this.escapeSkeletonText(config.title || '');
+            const icon = config.icon || '🎬';
             let cards = '';
-            for (let c = 0; c < 5; c++) cards += '<div class="card-skeleton"></div>';
-            html += `<section class="media-row-section" data-row-skeleton="${i}">` +
-                '<div class="media-row-header"><div class="skeleton-line skeleton-title"></div></div>' +
+            for (let c = 0; c < 5; c++) {
+                cards += `<div class="card-skeleton row-skeleton-card" aria-hidden="true" style="${cardStyle}">` +
+                    `<div class="skeleton-line" style="${posterStyle}"></div>` +
+                    `<div class="skeleton-line" style="${lineStyle(titleLine, '68%', '14px 14px 0')}"></div>` +
+                    `<div class="skeleton-line" style="${lineStyle(subLine, '44%', '8px 14px 0')}"></div>` +
+                    `<div class="skeleton-line" style="${lineStyle(subLine, '84%', 'auto 14px 14px')}"></div>` +
+                    '</div>';
+            }
+            // The hidden title shimmer sits in the same flex slot the real title
+            // text occupies; transparent text keeps the exact line wrapping.
+            const titleShimmer = title
+                ? `<span class="skeleton-line skeleton-title" style="display:inline-block;width:auto;max-width:100%;min-width:0;height:auto;color:transparent;user-select:none;-webkit-user-select:none;">${title}</span>`
+                : '<span class="skeleton-line skeleton-title" style="display:inline-block;width:200px;height:1.1em;flex:0 0 auto;"></span>';
+            html += `<section class="media-row-section" data-row-skeleton="${i}" aria-hidden="true">` +
+                '<div class="media-row-header">' +
+                    '<div class="media-row-title-wrap">' +
+                        `<h2 class="media-row-title"><span class="media-row-icon">${icon}</span>${titleShimmer}</h2>` +
+                    '</div>' +
+                    // Same button as the real header, invisible: it reserves the exact
+                    // width (title wrapping) and 36px tap-target height.
+                    '<button class="media-row-more-btn" type="button" tabindex="-1" disabled aria-hidden="true" style="visibility:hidden;">' +
+                        '<span>مشاهده همه</span>' +
+                        '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M15.41 16.59L10.83 12l4.58-4.59L14 6l-6 6 6 6 1.41-1.41z"/></svg>' +
+                    '</button>' +
+                '</div>' +
                 `<div class="media-row-slider-wrapper"><div class="media-row-scroller">${cards}</div></div>` +
                 '</section>';
         }
         return html;
+    }
+
+    escapeSkeletonText(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
+    }
+
+    /**
+     * Measure the real card box for the current viewport by laying out one probe
+     * card (with the one-line subtitle nearly every row carries, i.e. the tallest
+     * shape a flex row aligns to) off-screen in a real .media-row-scroller. The
+     * result is cached per viewport width, so it costs one hidden layout per
+     * breakpoint and the skeletons follow whatever style.css says the cards are.
+     */
+    measureRowCardGeometry() {
+        const key = String((typeof window !== 'undefined' && window.innerWidth) || 0);
+        if (this._rowCardGeometry && this._rowCardGeometry.key === key) return this._rowCardGeometry;
+        let geometry = null;
+        try {
+            if (typeof document.createElement === 'function' && document.body && typeof this.createCardElement === 'function') {
+                const probeScroller = document.createElement('div');
+                probeScroller.className = 'media-row-scroller';
+                probeScroller.setAttribute('aria-hidden', 'true');
+                probeScroller.style.cssText = 'position:absolute;left:-9999px;top:0;width:100%;visibility:hidden;pointer-events:none;';
+                const probeCard = this.createCardElement({
+                    id: 'row-skeleton-probe',
+                    title: 'Sample',
+                    type: 'movie',
+                    year: '2010',
+                    imdb: '8.8',
+                    genres: ['Drama'],
+                    image: ''
+                }, 0, false);
+                // Mirror the subtitle straight into the probe's card body instead of
+                // relying on title parsing: real rows almost always render one.
+                try {
+                    const probeBody = typeof probeCard.querySelector === 'function'
+                        ? probeCard.querySelector('.card-body')
+                        : null;
+                    if (probeBody) {
+                        const sub = document.createElement('div');
+                        sub.className = 'card-subtitle-fa';
+                        sub.setAttribute('dir', 'ltr');
+                        sub.textContent = 'Sample Title';
+                        const meta = probeBody.querySelector('.card-meta');
+                        if (meta && meta.parentNode === probeBody) probeBody.insertBefore(sub, meta);
+                        else probeBody.appendChild(sub);
+                    }
+                } catch (e) {}
+                probeScroller.appendChild(probeCard);
+                document.body.appendChild(probeScroller);
+                let width = 0;
+                let height = 0;
+                if (typeof probeCard.getBoundingClientRect === 'function') {
+                    const rect = probeCard.getBoundingClientRect();
+                    if (rect) {
+                        width = Math.round(rect.width || 0);
+                        height = Math.round(rect.height || 0);
+                    }
+                }
+                if (!width) width = Math.round(probeCard.offsetWidth || 0);
+                if (!height) height = Math.round(probeCard.offsetHeight || 0);
+                if (probeScroller.parentNode) probeScroller.parentNode.removeChild(probeScroller);
+                if (width > 0 && height > 0) geometry = { key, width, height };
+            }
+        } catch (e) {
+            geometry = null;
+        }
+        if (geometry) this._rowCardGeometry = geometry;
+        return geometry;
     }
 
     /**
@@ -1932,29 +2171,27 @@ class CinemaApp {
         if (!movie) return;
         this.heroMovie = movie;
         const banner = document.getElementById('hero-banner');
-        const title = document.getElementById('hero-title');
-        const desc = document.getElementById('hero-desc');
-        const imdb = document.getElementById('hero-imdb');
-        const year = document.getElementById('hero-year');
-        const type = document.getElementById('hero-type');
+        const heroImgEl = document.getElementById('hero-banner-img');
 
         if (banner) {
-            const heroImgEl = document.getElementById('hero-banner-img');
             if (movie.cover || movie.image) {
                 // Paints both slots (CSS background + the covering <img>) and hides
                 // the <img> if the bitmap fails, so the WebView's torn-image glyph
-                // can never appear in the hero's corner.
+                // can never appear in the hero's corner. The provider poster is
+                // only the immediate placeholder: the TMDB backdrop replaces it
+                // below as soon as its lookup resolves.
                 this.setBackdropImage(banner, heroImgEl, this.getProxiedImageUrl(movie.cover || movie.image));
             }
             banner.style.opacity = '1';
             banner.classList.remove('has-tmdb-backdrop');
 
-            // Upgrade the hero to a wide, high-resolution TMDB backdrop.
+            // Upgrade the hero to a wide TMDB backdrop sized for this screen.
             //
             // The provider only publishes thumbnails (`…/cache/poster_thumb/…`,
             // ~20 KB), so stretching one across a 1600px hero looked like a dim
-            // smear with a heavy overlay. The TMDB backdrop is ~180 KB at 1280px;
-            // it goes through /api/img because image.tmdb.org is filtered in Iran.
+            // smear with a heavy overlay. A phone asks for w780 instead of the
+            // 1280px master (pickBackdropUrl); it goes through /api/img because
+            // image.tmdb.org is filtered in Iran.
             // In the app those bytes are fetched (X-Mwri-App) and painted from a
             // blob: URL; if that fails the provider image above simply stays.
             const heroKey = String(movie.id);
@@ -1965,7 +2202,7 @@ class CinemaApp {
                         if (!tmdbData || !tmdbData.backdrop) return;
                         // Only apply if the slider is still on the same movie.
                         if (!this.heroMovie || String(this.heroMovie.id) !== heroKey) return;
-                        return this.setBackdropImage(banner, heroImgEl, this.getProxiedImageUrl(tmdbData.backdrop))
+                        return this.setBackdropImage(banner, heroImgEl, this.getProxiedImageUrl(this.pickBackdropUrl(tmdbData.backdrop)))
                             .then((painted) => {
                                 if (painted) banner.classList.add('has-tmdb-backdrop');
                             });
@@ -1973,6 +2210,22 @@ class CinemaApp {
                     .catch(() => {});
             }
         }
+
+        this.paintHeroText(movie);
+    }
+
+    /**
+     * Paint only the textual part of a hero slide (badges, title, synopsis).
+     * Split out of setHeroBanner so reserveHeroContentHeight() can measure every
+     * slide up front without triggering a single image or TMDB request.
+     */
+    paintHeroText(movie) {
+        if (!movie) return;
+        const title = document.getElementById('hero-title');
+        const desc = document.getElementById('hero-desc');
+        const imdb = document.getElementById('hero-imdb');
+        const year = document.getElementById('hero-year');
+        const type = document.getElementById('hero-type');
 
         const titles = this.getItemTitles(movie);
         if (title) {
@@ -2018,8 +2271,79 @@ class CinemaApp {
             });
         }
 
+        // Warm the first backdrop (metadata + bitmap) while the poster placeholder
+        // is already painted, so slide 1 upgrades without waiting on its own turn.
+        this.preloadHeroBackdrop(slides[0]);
         this.showHeroSlide(0);
+        // Reserve the tallest slide's text box once. Without this, hero-content
+        // grew 206 → 243 → 268px as titles/descriptions changed between slides and
+        // everything inside the bottom-aligned banner jumped (CLS 0.0736).
+        this.reserveHeroContentHeight(slides);
+        this.setupHeroAutoPlayGuards();
         this.startHeroAutoPlay();
+    }
+
+    /**
+     * Measure every slide's text (text only: no images, no requests) and keep the
+     * tallest hero-content box reserved. Growing the reserve on a later slide
+     * would still shift, so all slides are measured before slide 1 is shown.
+     */
+    reserveHeroContentHeight(slides) {
+        if (!Array.isArray(slides) || slides.length === 0) return;
+        try {
+            if (typeof document.querySelector !== 'function') return;
+            const content = document.querySelector('#hero-banner .hero-content') || document.querySelector('.hero-content');
+            if (!content || !content.style) return;
+            // Measure from a clean slate: a stale reserve from an earlier viewport
+            // must never inflate (or flatten) the new measurement.
+            content.style.minHeight = '';
+            let max = 0;
+            for (let i = 0; i < slides.length; i++) {
+                this.paintHeroText(slides[i]);
+                let height = 0;
+                if (typeof content.getBoundingClientRect === 'function') {
+                    const rect = content.getBoundingClientRect();
+                    height = (rect && rect.height) || 0;
+                }
+                if (!height) height = content.offsetHeight || 0;
+                if (height > max) max = height;
+            }
+            // Restore the slide that is actually current (paintHeroText is cheap
+            // and does not touch images).
+            const current = (this.heroSlides && this.heroSlides[this.heroCurrentIndex]) || this.heroMovie;
+            if (current) this.paintHeroText(current);
+            if (max > 0) content.style.minHeight = `${Math.ceil(max)}px`;
+        } catch (e) {}
+    }
+
+    /** Preload the TMDB metadata + bitmap for a hero slide (e.g. the first one). */
+    preloadHeroBackdrop(movie) {
+        if (!movie) return;
+        try {
+            if (!window.cinemaApi || typeof window.cinemaApi.getTmdbBackdrop !== 'function') return;
+            window.cinemaApi
+                .getTmdbBackdrop(movie.title, movie.year, movie.type)
+                .then((tmdbData) => {
+                    if (!tmdbData || !tmdbData.backdrop) return;
+                    const url = this.getProxiedImageUrl(this.pickBackdropUrl(tmdbData.backdrop));
+                    const loader = window.mwriImage;
+                    if (loader && loader.isNative === true && typeof loader.load === 'function') {
+                        // Warm the blob cache in js/config.js: setHeroBanner then paints
+                        // from the cached blob instead of waiting on a second fetch.
+                        // (Do not create an <img> here: a bare /api/img src cannot carry
+                        // the X-Mwri-App attestation in the app.)
+                        this.resolveImageUrl(url);
+                    } else if (typeof Image === 'function') {
+                        // Website: warm the HTTP cache before the slide paints it.
+                        try {
+                            const pre = new Image();
+                            if ('decoding' in pre) pre.decoding = 'async';
+                            pre.src = url;
+                        } catch (e) {}
+                    }
+                })
+                .catch(() => {});
+        } catch (e) {}
     }
 
     showHeroSlide(index) {
@@ -2047,7 +2371,13 @@ class CinemaApp {
 
     startHeroAutoPlay() {
         this.stopHeroAutoPlay();
+        // Off screen or app backgrounded: do not wake the phone every 6.5 s.
+        if (this.heroAutoPlayPaused) return;
+        if (typeof document !== 'undefined' && document.hidden) return;
+        this.setupHeroAutoPlayGuards();
         this.heroAutoPlayTimer = setInterval(() => {
+            if (this.heroAutoPlayPaused) return;
+            if (typeof document !== 'undefined' && document.hidden) return;
             this.nextHeroSlide();
         }, 6500);
     }
@@ -2057,6 +2387,65 @@ class CinemaApp {
             clearInterval(this.heroAutoPlayTimer);
             this.heroAutoPlayTimer = null;
         }
+    }
+
+    /**
+     * The hero rotates only while it is on screen AND the page is visible.
+     * Pauses on visibilitychange, via IntersectionObserver when scrolled away or
+     * when the details page hides the browsing area, and resumes when shown again.
+     * Also re-measures the hero-content reserve when the viewport changes (e.g.
+     * portrait → landscape, where the sidebar/hero rules differ).
+     */
+    setupHeroAutoPlayGuards() {
+        if (this.heroAutoPlayGuardsBound) return;
+        this.heroAutoPlayGuardsBound = true;
+
+        try {
+            if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+                document.addEventListener('visibilitychange', () => {
+                    if (document.hidden) {
+                        this.stopHeroAutoPlay();
+                    } else if (this.heroSlides && this.heroSlides.length > 1 && !this.heroAutoPlayPaused) {
+                        this.startHeroAutoPlay();
+                    }
+                });
+            }
+        } catch (e) {}
+
+        try {
+            const heroSection = document.getElementById('hero-banner-section') || document.getElementById('hero-banner');
+            if (heroSection && typeof IntersectionObserver === 'function') {
+                this.heroObserver = new IntersectionObserver((entries) => {
+                    const entry = entries && entries.length ? entries[entries.length - 1] : null;
+                    this.heroAutoPlayPaused = !(entry && entry.isIntersecting);
+                    if (this.heroAutoPlayPaused) {
+                        this.stopHeroAutoPlay();
+                    } else if (this.heroSlides && this.heroSlides.length > 1 && !document.hidden) {
+                        this.startHeroAutoPlay();
+                    }
+                }, { threshold: 0.01 });
+                this.heroObserver.observe(heroSection);
+            }
+        } catch (e) {}
+
+        try {
+            if (typeof window.addEventListener === 'function') {
+                window.addEventListener('resize', () => {
+                    if (!this.heroSlides || !this.heroSlides.length) return;
+                    if (this._heroResizeTimer) clearTimeout(this._heroResizeTimer);
+                    this._heroResizeTimer = setTimeout(() => {
+                        this._heroResizeTimer = null;
+                        try {
+                            if (typeof document.querySelector === 'function') {
+                                const content = document.querySelector('#hero-banner .hero-content') || document.querySelector('.hero-content');
+                                if (content && content.style) content.style.minHeight = '';
+                            }
+                        } catch (e) {}
+                        this.reserveHeroContentHeight(this.heroSlides);
+                    }, 200);
+                });
+            }
+        } catch (e) {}
     }
 
     /**
@@ -2729,9 +3118,12 @@ class CinemaApp {
         const isMainFarsi = /[\u0600-\u06FF]/.test(mainTitle);
         const isSubFarsi = /[\u0600-\u06FF]/.test(subTitle);
 
-        // Above the fold cards (first 3) load eagerly with high fetchpriority to avoid LCP delay
+        // Above the fold cards (first 3) load eagerly with high fetchpriority to avoid LCP delay;
+        // everything else (and every card in a lazily-loaded row) stays lazy + async-decode.
         const isAboveFold = isPriority && typeof idx === 'number' && idx < 3;
-        const loadingAttr = isAboveFold ? 'loading="eager" fetchpriority="high"' : 'loading="lazy" decoding="async"';
+        const loadingAttr = isAboveFold
+            ? 'loading="eager" fetchpriority="high" decoding="async"'
+            : 'loading="lazy" decoding="async"';
 
         card.innerHTML = `
             <div class="card-poster-wrap">
@@ -2898,7 +3290,7 @@ class CinemaApp {
             // from a blob: URL; a failure leaves the provider backdrop above in place.
             window.cinemaApi.getTmdbBackdrop(item.title, item.year, item.type).then(tmdbData => {
                 if (tmdbData && tmdbData.backdrop && this.selectedMovie && String(this.selectedMovie.id) === String(item.id)) {
-                    return this.setBackdropImage(heroBg, null, this.getProxiedImageUrl(tmdbData.backdrop))
+                    return this.setBackdropImage(heroBg, null, this.getProxiedImageUrl(this.pickBackdropUrl(tmdbData.backdrop)))
                         .then((painted) => {
                             if (painted) heroBg.classList.add('has-tmdb-backdrop');
                         });

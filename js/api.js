@@ -32,6 +32,112 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
 class CinemaAPI {
     constructor() {
         this.memoryCache = new Map();
+        // Identical requests that are still on the wire share one fetch: the home
+        // feed used to ask for `genre/all` twice and overlap the same catalog
+        // pages from the hero and the rows. Keyed by the full proxy URL.
+        this.inFlight = new Map();
+        // Bounded fan-out: on a cold mobile load the first paint used to fire ~30
+        // /api/proxy requests at once, saturating the WebView's connection pool so
+        // every one of them arrived late. At most MAX_CONCURRENT_FETCHES are on the
+        // wire at a time; the rest wait in FIFO order.
+        this.maxConcurrentFetches = 6;
+        this.activeFetches = 0;
+        this.fetchQueue = [];
+        // /api/tmdb-backdrop resolves a title through TMDB server-side; the hero
+        // and the details page both ask for the same film, so memoise the answer
+        // and coalesce identical in-flight lookups.
+        this.tmdbBackdropCache = new Map();
+        this.tmdbBackdropInFlight = new Map();
+    }
+
+    /**
+     * Run `task` (which must return a promise) once fewer than
+     * maxConcurrentFetches requests are active. Settling a task frees its slot
+     * for the next queued one.
+     */
+    _scheduleFetch(task) {
+        return new Promise((resolve, reject) => {
+            const run = () => {
+                this.activeFetches += 1;
+                let pending;
+                try {
+                    pending = Promise.resolve(task());
+                } catch (err) {
+                    pending = Promise.reject(err);
+                }
+                pending.then(
+                    (value) => {
+                        this._fetchSettled();
+                        resolve(value);
+                    },
+                    (error) => {
+                        this._fetchSettled();
+                        reject(error);
+                    }
+                );
+            };
+            if (this.activeFetches < this.maxConcurrentFetches) run();
+            else this.fetchQueue.push(run);
+        });
+    }
+
+    _fetchSettled() {
+        this.activeFetches = Math.max(0, this.activeFetches - 1);
+        while (this.fetchQueue.length && this.activeFetches < this.maxConcurrentFetches) {
+            const next = this.fetchQueue.shift();
+            next();
+        }
+    }
+
+    /**
+     * One request through the two proxy targets (direct, then `&retry=1`), exactly
+     * as before: 12s / 15s timeouts, `{ contents: … }` unwrapping, memory +
+     * sessionStorage caching, and a `null` result when both attempts fail.
+     */
+    async _fetchProxyData(proxyUrl, endpoint, signal, cacheKey) {
+        const targets = [
+            { url: proxyUrl, timeout: 12000 },
+            { url: `${proxyUrl}&retry=1`, timeout: 15000 }
+        ];
+
+        let lastError = null;
+        for (const target of targets) {
+            try {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), target.timeout);
+                const fetchSignal = signal || controller.signal;
+
+                let res;
+                try {
+                    res = await fetch(target.url, { signal: fetchSignal });
+                } finally {
+                    clearTimeout(timeoutId);
+                }
+                if (!res.ok) continue;
+
+                let data = await res.json();
+
+                // If response comes wrapped as string or { contents: '...' }
+                if (data && typeof data === 'object' && 'contents' in data) {
+                    data = typeof data.contents === 'string' ? JSON.parse(data.contents) : data.contents;
+                }
+
+                if (data) {
+                    // Save to caches
+                    this.memoryCache.set(cacheKey, data);
+                    try {
+                        sessionStorage.setItem(cacheKey, JSON.stringify({ timestamp: Date.now(), data }));
+                    } catch (e) {}
+                    return data;
+                }
+            } catch (err) {
+                if (err.name === 'AbortError' && signal && signal.aborted) throw err;
+                lastError = err;
+            }
+        }
+
+        console.error(`[CinemaAPI] All fetch attempts failed for: ${endpoint}`, lastError);
+        return null;
     }
 
     /**
@@ -70,45 +176,31 @@ class CinemaAPI {
             }
         }
 
-        const targets = [
-            { url: proxyUrl, timeout: 12000 },
-            { url: `${proxyUrl}&retry=1`, timeout: 15000 }
-        ];
-
-        let lastError = null;
-        for (const target of targets) {
-            try {
-                const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), target.timeout);
-                const fetchSignal = signal || controller.signal;
-
-                const res = await fetch(target.url, { signal: fetchSignal });
-                clearTimeout(timeoutId);
-                if (!res.ok) continue;
-
-                let data = await res.json();
-
-                // If response comes wrapped as string or { contents: '...' }
-                if (data && typeof data === 'object' && 'contents' in data) {
-                    data = typeof data.contents === 'string' ? JSON.parse(data.contents) : data.contents;
-                }
-
-                if (data) {
-                    // Save to caches
-                    this.memoryCache.set(cacheKey, data);
-                    try {
-                        sessionStorage.setItem(cacheKey, JSON.stringify({ timestamp: Date.now(), data }));
-                    } catch (e) {}
-                    return data;
-                }
-            } catch (err) {
-                if (err.name === 'AbortError' && signal && signal.aborted) throw err;
-                lastError = err;
-            }
+        // 2. In-flight coalescing. A second caller asking for the same proxy URL
+        // while the first is still pending (e.g. hero + row asking for the same
+        // catalog page) joins that promise instead of firing another fetch.
+        // Requests carrying a caller signal stay independent so an abort only
+        // affects its own caller (search() uses forceRefresh + signal).
+        const shareable = !forceRefresh && !signal;
+        if (shareable) {
+            const pending = this.inFlight.get(proxyUrl);
+            if (pending) return pending;
         }
 
-        console.error(`[CinemaAPI] All fetch attempts failed for: ${endpoint}`, lastError);
-        return null;
+        // 3. Queue behind the concurrency limiter. The retry target lives inside
+        // the same slot, so one logical request never occupies two.
+        const work = this._scheduleFetch(() => this._fetchProxyData(proxyUrl, endpoint, signal, cacheKey));
+
+        if (shareable) {
+            this.inFlight.set(proxyUrl, work);
+            const clear = () => {
+                if (this.inFlight.get(proxyUrl) === work) this.inFlight.delete(proxyUrl);
+            };
+            // Both handlers are passed so the cleanup chain never reports an
+            // unhandled rejection; the caller still receives the rejection.
+            work.then(clear, clear);
+        }
+        return work;
     }
 
     /**
@@ -244,17 +336,44 @@ class CinemaAPI {
      */
     async getTmdbBackdrop(title, year = '', type = 'movie') {
         if (!title) return null;
-        try {
-            const url = `/api/tmdb-backdrop?title=${encodeURIComponent(title)}&year=${encodeURIComponent(year || '')}&type=${encodeURIComponent(type || 'movie')}`;
-            const res = await fetchWithTimeout(url, { headers: { 'Accept': 'application/json' } }, 8000);
-            if (res.ok) {
-                const data = await res.json();
-                return data && data.backdrop ? data : null;
+        const key = `${String(title).trim().toLowerCase()}|${year || ''}|${type || 'movie'}`;
+
+        // A resolved answer never changes for a title; cache it for the session.
+        if (this.tmdbBackdropCache.has(key)) return this.tmdbBackdropCache.get(key);
+        // Hero preload + setHeroBanner (and hero + details for the same film)
+        // arrive milliseconds apart: share the single TMDB lookup.
+        const pending = this.tmdbBackdropInFlight.get(key);
+        if (pending) return pending;
+
+        const task = (async () => {
+            try {
+                const url = `/api/tmdb-backdrop?title=${encodeURIComponent(title)}&year=${encodeURIComponent(year || '')}&type=${encodeURIComponent(type || 'movie')}`;
+                const res = await fetchWithTimeout(url, { headers: { 'Accept': 'application/json' } }, 8000);
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && data.backdrop) {
+                        this.tmdbBackdropCache.set(key, data);
+                        // Bound the map: backdrops are tiny records, but the session
+                        // can visit many titles.
+                        if (this.tmdbBackdropCache.size > 60) {
+                            const oldest = this.tmdbBackdropCache.keys().next().value;
+                            this.tmdbBackdropCache.delete(oldest);
+                        }
+                        return data;
+                    }
+                }
+            } catch (e) {
+                console.warn('TMDB backdrop fetch failed:', e);
             }
-        } catch (e) {
-            console.warn('TMDB backdrop fetch failed:', e);
+            return null;
+        })();
+
+        this.tmdbBackdropInFlight.set(key, task);
+        try {
+            return await task;
+        } finally {
+            if (this.tmdbBackdropInFlight.get(key) === task) this.tmdbBackdropInFlight.delete(key);
         }
-        return null;
     }
 }
 

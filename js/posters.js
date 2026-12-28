@@ -93,6 +93,7 @@
     var state = {
         queue: [],            // [{ id, title, year, type }]
         queued: {},           // id -> true (de-dupe inside the queue)
+        inFlightIds: {},      // id -> true (part of the batch currently on the wire)
         tried: {},            // id -> true (asked once this session, no answer)
         inFlight: false,
         timer: 0,
@@ -372,6 +373,25 @@
      * thumbnail until the new bitmap is decode-ready (no empty flash), then
      * falling back to the original src if the swap fails.
      */
+    // One decode per URL: the same film appears in several rows, and every copy
+    // used to create its own `new Image()` preload for the identical bitmap.
+    var preloaded = {};
+    function preloadDisplay(display) {
+        if (preloaded[display]) return preloaded[display];
+        var task = new Promise(function (resolve) {
+            try {
+                var preload = new Image();
+                preload.onload = function () { resolve(true); };
+                preload.onerror = function () { resolve(false); }; // Keep the catalogue thumbnail, silently.
+                preload.src = display;
+            } catch (e) {
+                resolve(false);
+            }
+        });
+        preloaded[display] = task;
+        return task;
+    }
+
     function applyToImage(img, posterUrl) {
         if (!img || img.__mwriPosterApplied) return;
         var target = proxiedImage(posterUrl);
@@ -390,8 +410,8 @@
                 // thumbnail already on the card stays, and no torn icon appears.
                 if (!display) return;
 
-                var preload = new Image();
-                preload.onload = function () {
+                preloadDisplay(display).then(function (ok) {
+                    if (!ok) return;
                     try {
                         img.__mwriPosterOriginal = original;
                         img.__mwriPosterApplied = true;
@@ -413,9 +433,7 @@
                         };
                         img.src = display;
                     } catch (e) {}
-                };
-                preload.onerror = noop; // Keep the catalogue thumbnail, silently.
-                preload.src = display;
+                });
             });
         } catch (e) {
             // Never let an image swap break the render pass.
@@ -441,7 +459,10 @@
 
     function enqueue(item) {
         if (!item || !item.id) return;
-        if (state.queued[item.id] || state.tried[item.id]) return;
+        // `inFlightIds` is what stops the duplicate POST: once a batch is on the
+        // wire its ids leave `queued`, so a scan/render during that window used to
+        // re-enqueue the same ids and POST them a second time when the batch landed.
+        if (state.queued[item.id] || state.tried[item.id] || state.inFlightIds[item.id]) return;
         state.queued[item.id] = true;
         state.queue.push(item);
     }
@@ -464,7 +485,10 @@
         if (Date.now() < state.backoffUntil) return; // Server unhappy: stay quiet.
 
         var batch = state.queue.splice(0, BATCH_MAX);
-        for (var i = 0; i < batch.length; i += 1) delete state.queued[batch[i].id];
+        for (var i = 0; i < batch.length; i += 1) {
+            delete state.queued[batch[i].id];
+            state.inFlightIds[batch[i].id] = true;
+        }
         if (!batch.length) return;
 
         state.inFlight = true;
@@ -478,6 +502,7 @@
                 state.backoffUntil = Date.now() + BACKOFF_MS;
             })
             .then(function () {
+                for (var j = 0; j < batch.length; j += 1) delete state.inFlightIds[batch[j].id];
                 state.inFlight = false;
                 if (state.queue.length) scheduleFlush();
             });
@@ -547,12 +572,28 @@
         } catch (e) {
             imgs = null;
         }
+        // Group the rendered images by item id once, instead of re-walking every
+        // image for every answered id (O(batch x images) DOM reads per POST).
+        var imagesById = {};
+        if (imgs) {
+            for (var n = 0; n < imgs.length; n += 1) {
+                var node = imgs[n];
+                if (!node || node.__mwriPosterApplied) continue;
+                var nodeId = itemIdOf(node, index);
+                if (!nodeId) continue;
+                if (!imagesById[nodeId]) imagesById[nodeId] = [];
+                imagesById[nodeId].push(node);
+            }
+        }
         for (var i = 0; i < batch.length; i += 1) {
             var id = batch[i].id;
             var entry = map[id];
             if (entry && entry.poster) {
                 cachePut(id, entry.poster, entry.backdrop || null);
-                applyToId(id, index, imgs);
+                var nodes = imagesById[id] || [];
+                for (var m = 0; m < nodes.length; m += 1) {
+                    if (!nodes[m].__mwriPosterApplied) applyToImage(nodes[m], entry.poster);
+                }
                 continue;
             }
             // No artwork. Only remember this as a negative when we actually sent a

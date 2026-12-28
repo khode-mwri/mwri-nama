@@ -96,7 +96,7 @@
     <link rel="preload" as="image" href="logo-sm.jpg" fetchpriority="high">
 
     <!-- CSS (Minified with Cache Busting) -->
-    <link rel="stylesheet" href="style.min.css?v=9.4">
+    <link rel="stylesheet" href="style.min.css?v=9.5">
 </head>
 
 <body>
@@ -168,7 +168,7 @@
                 <div id="auth-logged-out">
                     <button class="btn-primary" id="open-auth-btn" aria-label="ورود یا ثبت‌نام">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z"/></svg>
-                        <span class="auth-btn-label">ورود / ثبت‌نام</span>
+                        <span class="auth-btn-label">ورود<span class="auth-btn-label-extra"> / ثبت‌نام</span></span>
                     </button>
                 </div>
                 <div id="auth-logged-in" style="display: none;">
@@ -1237,14 +1237,26 @@
 
     <!-- Mobile Bottom Navigation Bar -->
     <nav class="mobile-bottom-nav" aria-label="ناوبری موبایل">
-        <button class="nav-btn active" data-route="home">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-            خانه
+        <button type="button" class="nav-btn active" data-route="home">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+            <span class="nav-btn-label">خانه</span>
         </button>
-        <button class="nav-btn" data-route="movies">فیلم‌ها</button>
-        <button class="nav-btn" data-route="series">سریال‌ها</button>
-        <button class="nav-btn" data-route="genres">ژانرها</button>
-        <button class="nav-btn" data-route="user-lists">لیست من</button>
+        <button type="button" class="nav-btn" data-route="movies">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg>
+            <span class="nav-btn-label">فیلم‌ها</span>
+        </button>
+        <button type="button" class="nav-btn" data-route="series">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></svg>
+            <span class="nav-btn-label">سریال‌ها</span>
+        </button>
+        <button type="button" class="nav-btn" data-route="genres">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><rect x="3" y="3" width="8" height="8" rx="2.2"/><rect x="13" y="3" width="8" height="8" rx="2.2"/><rect x="3" y="13" width="8" height="8" rx="2.2"/><rect x="13" y="13" width="8" height="8" rx="2.2"/></svg>
+            <span class="nav-btn-label">ژانرها</span>
+        </button>
+        <button type="button" class="nav-btn" data-route="user-lists">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2z"/></svg>
+            <span class="nav-btn-label">لیست من</span>
+        </button>
     </nav>
 
     <!-- Global Toast Notification Box -->
@@ -1468,19 +1480,19 @@
         <!-- Warm the API connection before the first fetch (cold start pays DNS+TLS once) -->
     <link rel="preconnect" href="https://mwri.app" crossorigin>
     <link rel="dns-prefetch" href="https://mwri.app">
-    <script src="js/config.js?v=9.4"></script>
-    <script src="js/back-button.js?v=9.4"></script>
-    <script src="js/api.min.js?v=9.4" defer></script>
-    <script src="js/auth.min.js?v=9.4" defer></script>
-    <script src="js/trailer.min.js?v=9.4" defer></script>
-    <script src="js/player.min.js?v=9.4" defer></script>
-    <script src="js/comments.min.js?v=9.4" defer></script>
-    <script src="js/hero-curated.js?v=9.4" defer></script>
-    <script src="js/app.min.js?v=9.4" defer></script>
-    <script src="js/search-rank.js?v=9.4" defer></script>
-    <script src="js/posters.js?v=9.4" defer></script>
-    <script src="js/player-compat.js?v=9.4" defer></script>
-    <script src="js/free-access.js?v=9.4" defer></script>
+    <script src="js/config.js?v=9.5"></script>
+    <script src="js/back-button.js?v=9.5"></script>
+    <script src="js/api.min.js?v=9.5" defer></script>
+    <script src="js/auth.min.js?v=9.5" defer></script>
+    <script src="js/trailer.min.js?v=9.5" defer></script>
+    <script src="js/player.min.js?v=9.5" defer></script>
+    <script src="js/comments.min.js?v=9.5" defer></script>
+    <script src="js/hero-curated.js?v=9.5" defer></script>
+    <script src="js/app.min.js?v=9.5" defer></script>
+    <script src="js/search-rank.js?v=9.5" defer></script>
+    <script src="js/posters.js?v=9.5" defer></script>
+    <script src="js/player-compat.js?v=9.5" defer></script>
+    <script src="js/free-access.js?v=9.5" defer></script>
 </body>
 
 </html>
