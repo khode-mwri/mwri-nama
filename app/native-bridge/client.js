@@ -450,6 +450,55 @@
     if (installed || typeof nativeFetch !== 'function') return;
     installed = true;
 
+    // Idempotent API reads survive a quota/rate-limit blip (HTTP 429), a 5xx
+    // from the edge, or a dropped connection on Iranian ISPs: up to two
+    // retries with backoff, honouring Retry-After (capped). Writes are never
+    // retried — replaying a payment/auth POST could double-submit it.
+    function requestMethod(args) {
+      try {
+        if (args[1] && typeof args[1].method === 'string') return args[1].method.toUpperCase();
+        if (args[0] && typeof args[0].method === 'string') return args[0].method.toUpperCase();
+      } catch (e) { /* fall through */ }
+      return 'GET';
+    }
+
+    function retryDelayMs(response, attempt) {
+      try {
+        var retryAfter = response && response.headers && response.headers.get('Retry-After');
+        var seconds = retryAfter ? parseInt(retryAfter, 10) : NaN;
+        if (isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, 8000);
+      } catch (e) { /* fall through */ }
+      return (attempt === 0 ? 800 : 2000) + Math.floor(Math.random() * 400);
+    }
+
+    function fetchWithRetry(args, header, attempt) {
+      var nextArgs = null;
+      if (header) {
+        try { nextArgs = argsWithHeader(args, header); } catch (e) { nextArgs = null; }
+      }
+      var method = requestMethod(args);
+      var idempotent = method === 'GET' || method === 'HEAD';
+      return nativeFetch.apply(window, nextArgs || args).then(
+        function (response) {
+          var status = response && response.status;
+          if (idempotent && attempt < 2 && (status === 429 || status >= 500)) {
+            return new Promise(function (resolve) {
+              window.setTimeout(resolve, retryDelayMs(response, attempt));
+            }).then(function () { return fetchWithRetry(args, header, attempt + 1); });
+          }
+          return response;
+        },
+        function (error) {
+          if (idempotent && attempt < 2) {
+            return new Promise(function (resolve) {
+              window.setTimeout(resolve, retryDelayMs(null, attempt));
+            }).then(function () { return fetchWithRetry(args, header, attempt + 1); });
+          }
+          throw error;
+        }
+      );
+    }
+
     window.fetch = function fetch(input, init) {
       var args = Array.prototype.slice.call(arguments);
       if (!isAttestedApiRequest(input)) {
@@ -457,19 +506,10 @@
         return nativeFetch.apply(window, args);
       }
       return headerForRequest().then(
-        function (header) {
-          if (!header) return nativeFetch.apply(window, args);
-          var nextArgs;
-          try {
-            nextArgs = argsWithHeader(args, header);
-          } catch (e) {
-            nextArgs = null;
-          }
-          return nativeFetch.apply(window, nextArgs || args);
-        },
+        function (header) { return fetchWithRetry(args, header, 0); },
         function () {
           // headerForRequest() never rejects; this is pure defence.
-          return nativeFetch.apply(window, args);
+          return fetchWithRetry(args, null, 0);
         }
       );
     };
