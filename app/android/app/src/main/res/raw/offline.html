@@ -9,13 +9,13 @@
 <title>MwriFlix — اتصال برقرار نشد</title>
 <style>
   :root {
-    --bg: #070b16;
-    --panel: #0d1424;
-    --text: #eef1f7;
-    --muted: #a9b1c2;
-    --accent: #2dd4bf;
-    --accent-pressed: #14b8a6;
-    --border: #1e2a44;
+    --bg: #0b0b0c;
+    --panel: #141416;
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+    --accent: #d92323;
+    --accent-pressed: #b91c1c;
+    --border: #232326;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
@@ -52,7 +52,7 @@
     font-size: 1.05rem;
     font-weight: 800;
     letter-spacing: .08em;
-    color: #5eead4;
+    color: #f4f4f5;
     margin: 0 0 18px;
     direction: ltr;
     unicode-bidi: isolate;
@@ -78,8 +78,8 @@
     font-family: inherit;
     font-size: 1.02rem;
     font-weight: 800;
-    color: #04121a;
-    background: linear-gradient(135deg, #2dd4bf, #38bdf8 55%, #8b5cf6);
+    color: #ffffff;
+    background: var(--accent);
     cursor: pointer;
     transition: transform .12s ease, background-color .12s ease, opacity .12s ease;
   }
@@ -95,22 +95,16 @@
     margin-top: 14px;
     min-height: 1.2em;
     font-size: .82rem;
-    color: #5eead4;
+    color: #f4f4f5;
   }
 </style>
 </head>
 <body>
   <main class="card">
     <svg class="logo" viewBox="0 0 96 96" role="img" aria-label="MwriFlix">
-      <defs>
-        <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stop-color="#2dd4bf"></stop>
-          <stop offset="1" stop-color="#8b5cf6"></stop>
-        </linearGradient>
-      </defs>
-      <rect x="4" y="4" width="88" height="88" rx="24" fill="#0d1424" stroke="#1e2a44" stroke-width="2"></rect>
+      <rect x="4" y="4" width="88" height="88" rx="24" fill="#141416" stroke="#232326" stroke-width="2"></rect>
       <path d="M38 30.5v35a2 2 0 0 0 3.05 1.7l28.6-17.5a2 2 0 0 0 0-3.4L41.05 28.8A2 2 0 0 0 38 30.5z"
-            fill="url(#g)"></path>
+            fill="#d92323"></path>
     </svg>
     <p class="wordmark">MwriFlix</p>
     <h1>اتصال برقرار نشد</h1>
