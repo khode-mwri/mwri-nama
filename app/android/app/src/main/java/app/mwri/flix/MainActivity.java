@@ -76,7 +76,7 @@ import app.mwri.flix.secure.MwriSecurePlugin;
  * family (or a main-frame HTTP 5xx) marks the attempt as failed; after {@link #RETRY_DELAY_MS} the
  * next origin is tried. When the chain is exhausted - or the WebView never answers within
  * {@link #ATTEMPT_TIMEOUT_MS} - the local offline page in {@code res/raw/offline.html} is rendered
- * with {@code loadDataWithBaseURL}. That page is a real document (dark #0b0d12, logo, a Persian
+ * with {@code loadDataWithBaseURL}. That page is a real document (dark #070b16, logo, a Persian
  * "connection failed" headline + a retry button), so there is always something on screen.
  *
  * <p>The retry button calls the {@code MwriShell} JavaScript interface, which restarts the chain
@@ -121,8 +121,7 @@ public class MainActivity extends BridgeActivity {
     private static final String[] FALLBACK_URLS = {
         "https://localhost",
         "https://mwri.app",
-        "https://www.mwri.app",
-        "https://mwri-nama.mmdproiran.workers.dev"
+        "https://www.mwri.app"
     };
 
     /** Bridge bundle copied into assets/public/ by `cap sync android`. */
@@ -169,14 +168,14 @@ public class MainActivity extends BridgeActivity {
         "<!doctype html><html lang=\"fa\" dir=\"rtl\"><head><meta charset=\"utf-8\">"
             + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             + "<title>MwriFlix</title><style>"
-            + "html,body{margin:0;height:100%;background:#0b0d12;color:#eef1f7;"
+            + "html,body{margin:0;height:100%;background:#070b16;color:#eef1f7;"
             + "font-family:system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif}"
             + "main{min-height:100%;display:flex;flex-direction:column;align-items:center;"
             + "justify-content:center;gap:14px;padding:24px;text-align:center}"
             + "h1{font-size:1.35rem;margin:0}p{margin:0;color:#a9b1c2;font-size:.95rem;"
             + "line-height:1.7}button{margin-top:8px;border:0;border-radius:10px;"
-            + "padding:12px 22px;font-size:1rem;font-weight:700;color:#0b0d12;"
-            + "background:#f5c451;cursor:pointer}</style></head><body><main>"
+            + "padding:12px 22px;font-size:1rem;font-weight:700;color:#070b16;"
+            + "background:linear-gradient(135deg,#2dd4bf,#8b5cf6);cursor:pointer}</style></head><body><main>"
             + "<div style=\"font-size:2rem;font-weight:800;letter-spacing:.06em\">MwriFlix</div>"
             + "<h1>\u0627\u062a\u0635\u0627\u0644 \u0628\u0631\u0642\u0631\u0627\u0631 \u0646\u0634\u062f</h1>"
             + "<p>\u062f\u0633\u062a\u0631\u0633\u06cc \u0628\u0647 \u0633\u0631\u0648\u0631 "
@@ -310,8 +309,8 @@ public class MainActivity extends BridgeActivity {
 
         // A dark WebView background removes the white/black flash while a page is still blank.
         try {
-            wv.setBackgroundColor(0xFF0B0D12);
-            Log.i(TAG, "webview background set to #0b0d12");
+            wv.setBackgroundColor(0xFF070B16);
+            Log.i(TAG, "webview background set to #070b16");
         } catch (Throwable t) {
             Log.w(TAG, "cannot set the WebView background", t);
         }
@@ -624,6 +623,7 @@ public class MainActivity extends BridgeActivity {
             Log.i(TAG, "chain exhausted; offline page in " + RETRY_DELAY_MS + " ms");
         }
 
+        final long retryDelayMs = RETRY_DELAY_MS << Math.min(Math.max(failedAttempt, 0), 2);
         pendingRetry = new Runnable() {
             @Override
             public void run() {
@@ -638,7 +638,7 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         };
-        mainHandler.postDelayed(pendingRetry, RETRY_DELAY_MS);
+        mainHandler.postDelayed(pendingRetry, retryDelayMs);
     }
 
     /** Confirms a page load (or the offline page) and hides the splash. */
@@ -1011,14 +1011,14 @@ public class MainActivity extends BridgeActivity {
         onMainFrameLoadFailure(code, description);
     }
 
-    /** Main-frame HTTP 5xx means the origin answered with a server error page, not the app. */
+    /** Main-frame HTTP 429/5xx means the origin answered with a server error page, not the app. */
     private void onMainFrameHttpError(WebResourceResponse errorResponse, String failingUrl) {
         if (!isCurrentAttemptOrigin(failingUrl)) {
             Log.d(TAG, "main-frame HTTP error for a stale origin ignored: " + failingUrl);
             return;
         }
         final int status = errorResponse == null ? 0 : errorResponse.getStatusCode();
-        if (status < 500) {
+        if (status != 429 && status < 500) {
             Log.d(TAG, "main-frame HTTP " + status + " is not a server failure; keeping the page");
             return;
         }

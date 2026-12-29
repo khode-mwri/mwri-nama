@@ -5,8 +5,7 @@
   "server": {
     "allowNavigation": [
       "mwri.app",
-      "*.mwri.app",
-      "mwri-nama.mmdproiran.workers.dev"
+      "*.mwri.app"
     ],
     "cleartext": false,
     "androidScheme": "https",
@@ -20,7 +19,7 @@
     "SplashScreen": {
       "launchShowDuration": 400,
       "launchAutoHide": true,
-      "backgroundColor": "#0b0d12",
+      "backgroundColor": "#070b16",
       "androidScaleType": "CENTER_CROP",
       "showSpinner": false,
       "splashFullScreen": false,
@@ -28,7 +27,7 @@
     },
     "StatusBar": {
       "style": "DARK",
-      "backgroundColor": "#0b0d12"
+      "backgroundColor": "#070b16"
     }
   }
 }
